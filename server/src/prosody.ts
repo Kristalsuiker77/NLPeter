@@ -1,3 +1,5 @@
+import { MFCC_COUNT, MFCC_WINDOW, mfccExtractor, splitSpeakers } from "./speakers.js";
+
 /**
  * Meet hoe iemand spreekt uit een WAV-opname: tempo, pauzes, aarzelingen, toonhoogte en
  * volume. Alles gebeurt in het geheugen; de opname wordt nergens opgeslagen of gelogd.
@@ -23,7 +25,18 @@ export type Metingen = {
   aarzelingen: number;
 };
 
-export type SpeechMeasurement = { metingen: Metingen; tabel: string };
+export type Fragment = { start: number; end: number; tekst: string; spreker: "A" | "B"; zeker: boolean };
+export type Sprekers = { gescheiden: boolean; fragmenten: Fragment[] };
+export type SpeechMeasurement = {
+  metingen: Metingen;
+  tabel: string;
+  sprekers?: Sprekers;
+  /** Bij een gesprek met bekende sprekers: het transcript per beurt, als "Jij: ..." en "Ander: ...". */
+  gesprekstekst?: string;
+};
+
+/** Door de gebruiker nagekeken sprekers: per fragment A of B, en wie de gebruiker is. */
+export type Nagekeken = { labels: ("A" | "B")[]; ik: "A" | "B" };
 
 const FRAME_MS = 10;
 const MIN_PITCH = 70;
@@ -102,6 +115,8 @@ type Track = {
   active: Uint8Array;
   /** Toonhoogte in Hz per frame, 0 als er geen stem is. */
   pitch: Float32Array;
+  /** Klankkleur: MFCC_COUNT waarden per frame, NaN als niet berekend. */
+  mfcc: Float32Array;
 };
 
 function percentile(values: ArrayLike<number>, p: number): number {
@@ -163,7 +178,7 @@ function yin(x: Float32Array, start: number, win: number, tauMin: number, tauMax
   return refined > 0 ? 1 / refined : 0; // in cycli per sample; caller vermenigvuldigt met sr
 }
 
-function analyseTrack(samples: Float32Array, rate: number): Track {
+function analyseTrack(samples: Float32Array, rate: number, withTimbre: boolean): Track {
   const { x, sr } = decimate(samples, rate);
   const hop = Math.round((sr * FRAME_MS) / 1000);
   const frames = Math.max(0, Math.floor(x.length / hop));
@@ -193,8 +208,12 @@ function analyseTrack(samples: Float32Array, rate: number): Track {
   const tauMin = Math.floor(sr / MAX_PITCH);
   const tauMax = Math.ceil(sr / MIN_PITCH);
   const d = new Float32Array(tauMax + 1);
+  const mfcc = new Float32Array(frames * MFCC_COUNT).fill(NaN);
+  const extract = mfccExtractor(sr);
   for (let f = 0; f < frames; f += 2) {
     if (!active[f]) continue;
+    // Klankkleur is alleen nodig om sprekers te scheiden.
+    if (withTimbre) extract(x, Math.round(f * hop + hop / 2 - MFCC_WINDOW / 2), mfcc, f * MFCC_COUNT);
     const start = Math.max(0, f * hop + hop / 2 - win / 2) | 0;
     const cyclesPerSample = yin(x, start, win, tauMin, tauMax, d);
     const hz = cyclesPerSample * sr;
@@ -211,7 +230,7 @@ function analyseTrack(samples: Float32Array, rate: number): Track {
       if (pitch[f] > 0 && (pitch[f] < m / 1.8 || pitch[f] > m * 1.8)) pitch[f] = 0;
     }
   }
-  return { db, speech, active, pitch };
+  return { db, speech, active, pitch, mfcc };
 }
 
 function smoothMask(mask: Uint8Array, maxGap: number, minRun: number): void {
@@ -363,12 +382,20 @@ function framesIn(track: Track, start: number, end: number) {
   const b = Math.min(track.db.length, Math.ceil(end / FRAME_MS));
   const db: number[] = [];
   const pitch: number[] = [];
+  const timbre = new Array(MFCC_COUNT).fill(0);
+  let timbreFrames = 0;
   for (let f = a; f < b; f++) {
     if (!track.active[f]) continue;
     db.push(track.db[f]);
     if (track.pitch[f] > 0) pitch.push(track.pitch[f]);
+    // Klankkleur alleen van stemhebbende frames, daar zit de stem van de spreker in.
+    if (track.pitch[f] > 0 && !Number.isNaN(track.mfcc[f * MFCC_COUNT])) {
+      for (let k = 0; k < MFCC_COUNT; k++) timbre[k] += track.mfcc[f * MFCC_COUNT + k];
+      timbreFrames++;
+    }
   }
-  return { db, pitch };
+  const mfcc = timbreFrames >= 8 ? timbre.map((v) => v / timbreFrames) : null;
+  return { db, pitch, mfcc };
 }
 
 const semitones = (hz: number, ref: number) => 12 * Math.log2(hz / ref);
@@ -388,12 +415,16 @@ const mmss = (ms: number) => {
  * Meet de stem in één of meer opnames. Geeft null als er te weinig bruikbare spraak in zit.
  * `transcript` wordt alleen gebruikt als de spraakherkenning geen woorden met tijden gaf.
  */
-export function measureSpeech(recordings: Recording[], transcript: string): SpeechMeasurement | null {
+export function measureSpeech(
+  recordings: Recording[],
+  transcript: string,
+  opts: { gesprek?: boolean; nagekeken?: Nagekeken } = {},
+): SpeechMeasurement | null {
   const tracks: { chunks: Chunk[]; track: Track }[] = [];
   for (const r of recordings) {
     try {
       const { sampleRate, samples } = parseWav(r.audio);
-      tracks.push({ chunks: r.chunks ?? [], track: analyseTrack(samples, sampleRate) });
+      tracks.push({ chunks: r.chunks ?? [], track: analyseTrack(samples, sampleRate, opts.gesprek === true) });
     } catch (e) {
       console.error("Opname overgeslagen:", e instanceof Error ? e.message : "onbekend");
     }
@@ -462,7 +493,7 @@ export function measureSpeech(recordings: Recording[], transcript: string): Spee
   const phrases = splitPhrases(words);
   const rows = phrases.map((p) => {
     const { track } = tracks[p.words[0].rec];
-    const { db, pitch } = framesIn(track, p.start, p.end);
+    const { db, pitch, mfcc } = framesIn(track, p.start, p.end);
     const durMin = (p.end - p.start) / 60000;
     const wpm = p.words.length >= 3 && p.end - p.start >= 800 ? p.words.length / durMin : null;
     const level = db.length >= 5 ? median(db) : null;
@@ -471,24 +502,49 @@ export function measureSpeech(recordings: Recording[], transcript: string): Spee
       pitch.length >= 10 && Number.isFinite(pitchRef)
         ? semitones(percentile(pitch, 90), pitchRef) - semitones(percentile(pitch, 10), pitchRef)
         : null;
-    return { p, wpm, level, hz, spread, hes: countHesitations(p.words.map((w) => w.text)) };
+    return { p, wpm, level, hz, spread, mfcc, hes: countHesitations(p.words.map((w) => w.text)) };
   });
+
+  // Bij een gesprek: wie praat er? Daarna vergelijken we elk fragment met de eigen spreker.
+  // Heeft de gebruiker de sprekers al nagekeken, dan gebruiken we die indeling (als het aantal fragmenten klopt).
+  const checked = opts.gesprek && opts.nagekeken?.labels.length === rows.length ? opts.nagekeken : undefined;
+  const split = checked
+    ? { gescheiden: true, labels: checked.labels, zeker: checked.labels.map(() => true) }
+    : opts.gesprek
+      ? splitSpeakers(rows.map((r) => ({ hz: r.hz, mfcc: r.mfcc })))
+      : null;
+  const twoVoices = split?.gescheiden ?? false;
+  const nameOf = (label: "A" | "B") => (checked ? (label === checked.ik ? "jij" : "ander") : `spreker ${label}`);
+  const groupOf = (i: number) => (twoVoices ? split!.labels[i] : "A");
 
   // Vergelijk elk fragment met een gewoon fragment van deze spreker (mediaan over fragmenten),
   // zodat één lang stuk de maatstaf niet bepaalt.
   const known = <T,>(xs: (T | null)[]) => xs.filter((n): n is T => n !== null);
-  const levelRef = known(rows.map((r) => r.level)).length >= 2 ? median(known(rows.map((r) => r.level))) : dbRef;
-  const hzRef = known(rows.map((r) => r.hz)).length >= 2 ? median(known(rows.map((r) => r.hz))) : pitchRef;
-  const measured = rows.map((r) => ({
-    ...r,
-    vol: r.level !== null ? r.level - levelRef : null,
-    tone: r.hz !== null && Number.isFinite(hzRef) ? semitones(r.hz, hzRef) : null,
-  }));
-
-  const wpmRef = median(known(rows.map((r) => r.wpm)));
-  const spreadRef = median(known(rows.map((r) => r.spread)));
+  const refs = new Map<string, { level: number; hz: number; wpm: number; spread: number }>();
+  for (const g of new Set(rows.map((_, i) => groupOf(i)))) {
+    const mine = rows.filter((_, i) => groupOf(i) === g);
+    const levels = known(mine.map((r) => r.level));
+    const hzs = known(mine.map((r) => r.hz));
+    refs.set(g, {
+      level: levels.length >= 2 ? median(levels) : dbRef,
+      hz: hzs.length >= 2 ? median(hzs) : pitchRef,
+      wpm: median(known(mine.map((r) => r.wpm))),
+      spread: median(known(mine.map((r) => r.spread))),
+    });
+  }
+  const measured = rows.map((r, i) => {
+    const ref = refs.get(groupOf(i))!;
+    return {
+      ...r,
+      vol: r.level !== null ? r.level - ref.level : null,
+      tone: r.hz !== null && Number.isFinite(ref.hz) ? semitones(r.hz, ref.hz) : null,
+      wpmRef: ref.wpm,
+      spreadRef: ref.spread,
+    };
+  });
 
   const lines = measured.map((r, i) => {
+    const { wpmRef, spreadRef } = r;
     const marks: string[] = [];
     const parts: string[] = [];
     if (r.wpm !== null) {
@@ -524,7 +580,8 @@ export function measureSpeech(recordings: Recording[], transcript: string): Spee
       parts.push(`${r.hes} aarzeling${r.hes > 1 ? "en" : ""}`);
     }
     const text = r.p.words.map((w) => w.text).join(" ");
-    return { line: `[${i + 1}] ${mmss(r.p.start)} "${text}" | ${parts.join(" | ")}`, marked: marks.length > 0 };
+    const who = twoVoices ? ` ${nameOf(split!.labels[i])}${split!.zeker[i] ? "" : "?"}` : "";
+    return { line: `[${i + 1}] ${mmss(r.p.start)}${who} "${text}" | ${parts.join(" | ")}`, marked: marks.length > 0 };
   });
 
   let kept = lines;
@@ -533,8 +590,44 @@ export function measureSpeech(recordings: Recording[], transcript: string): Spee
     kept = marked.length >= MAX_TABLE_ROWS ? marked.slice(0, MAX_TABLE_ROWS) : lines.filter((l, i) => l.marked || i % 3 === 0).slice(0, MAX_TABLE_ROWS);
   }
 
+  if (opts.gesprek) {
+    header.push(
+      checked
+        ? "Dit is een gesprek tussen twee personen. De gebruiker heeft per fragment aangegeven wie er praat: jij is de gebruiker, ander de gesprekspartner. Elk fragment is vergeleken met hoe die spreker zelf gewoonlijk praat; de algemene cijfers gelden voor beide samen."
+        : twoVoices
+        ? "Dit is een gesprek tussen twee personen. De sprekers zijn automatisch gescheiden op stem: A praat het eerst, B is de ander; een vraagteken betekent onzeker. Elk fragment is vergeleken met hoe die spreker zelf gewoonlijk praat; de algemene cijfers gelden voor beide samen."
+        : "Dit zou een gesprek tussen twee personen zijn, maar er zijn geen twee duidelijk verschillende stemmen gevonden. Behandel het als één spreker en zeg dat erbij.",
+    );
+  }
+  // Transcript per beurt: opeenvolgende fragmenten van dezelfde persoon worden één beurt.
+  let gesprekstekst: string | undefined;
+  if (checked) {
+    const turns: { who: string; text: string[] }[] = [];
+    rows.forEach((r, i) => {
+      const who = checked.labels[i] === checked.ik ? "Jij" : "Ander";
+      const text = r.p.words.map((w) => w.text).join(" ");
+      if (turns.length && turns[turns.length - 1].who === who) turns[turns.length - 1].text.push(text);
+      else turns.push({ who, text: [text] });
+    });
+    gesprekstekst = turns.map((t) => `${t.who}: ${t.text.join(" ")}`).join("\n");
+  }
   return {
     metingen,
     tabel: [...header, "Per fragment:", ...kept.map((l) => l.line)].join("\n"),
+    ...(gesprekstekst ? { gesprekstekst } : {}),
+    ...(split
+      ? {
+          sprekers: {
+            gescheiden: twoVoices,
+            fragmenten: rows.map((r, i) => ({
+              start: Math.round(r.p.start),
+              end: Math.round(r.p.end),
+              tekst: r.p.words.map((w) => w.text).join(" "),
+              spreker: groupOf(i) as "A" | "B",
+              zeker: twoVoices ? split.zeker[i] : false,
+            })),
+          },
+        }
+      : {}),
   };
 }

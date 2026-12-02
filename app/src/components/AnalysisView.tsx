@@ -329,6 +329,44 @@ function Advice({ a, sessionId }: { a: Analysis; sessionId: string }) {
   );
 }
 
+function Conversation({ g }: { g: NonNullable<Analysis["gesprek"]> }) {
+  const t = useTheme();
+  const pct = g.jouw_aandeel;
+  return (
+    <Card>
+      <H2>Het gesprek</H2>
+      {pct !== undefined && (
+        <View style={{ gap: 6 }}>
+          <View style={st.talkBar} accessibilityLabel={`Jij praatte ${pct} procent van de tijd`}>
+            {pct > 0 && <View style={{ flex: pct, backgroundColor: t.accent }} />}
+            {pct < 100 && <View style={{ flex: 100 - pct, backgroundColor: t.sunk }} />}
+          </View>
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            <Text style={{ color: t.ink, fontSize: 13, fontWeight: "600" }}>Jij {pct}%</Text>
+            <Text style={{ color: t.muted, fontSize: 13 }}>De ander {100 - pct}%</Text>
+          </View>
+        </View>
+      )}
+      <P>{g.samenvatting}</P>
+      <View style={{ gap: 4 }}>
+        <Label>Wat goed gaat</Label>
+        <P>{g.wat_goed_gaat}</P>
+      </View>
+      <View style={{ gap: 4 }}>
+        <Label>Beter aansluiten bij de ander</Label>
+        <P>{g.aansluiten}</P>
+      </View>
+      {g.momenten.map((m, i) => (
+        <View key={i} style={{ gap: 6 }}>
+          <Quote>{m.citaat}</Quote>
+          <P>{m.wat}</P>
+          <P muted>Volgende keer: {m.tip}</P>
+        </View>
+      ))}
+    </Card>
+  );
+}
+
 export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string }) {
   const t = useTheme();
   const ps = pointStyle(t);
@@ -401,6 +439,8 @@ export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string 
         </Card>
       )}
 
+      {a.gesprek && <Conversation g={a.gesprek} />}
+
       {a.verandertaal && <Readiness vt={a.verandertaal} />}
 
       {a.stem && <VoiceCard stem={a.stem} />}
@@ -429,6 +469,7 @@ export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string 
 }
 
 const st = StyleSheet.create({
+  talkBar: { flexDirection: "row", height: 10, borderRadius: 5, overflow: "hidden" },
   section: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 16, padding: 14 },
   sectionNum: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
   sectionTitle: { fontSize: 22, fontWeight: "800" },

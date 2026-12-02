@@ -65,7 +65,20 @@ export type Analysis = {
     momenten: { citaat: string; wat: string; betekenis: string; vraag: string }[];
     metingen?: Metingen;
   } | null;
+  /** Alleen bij een gesprek met twee personen. */
+  gesprek?: {
+    samenvatting: string;
+    wat_goed_gaat: string;
+    aansluiten: string;
+    momenten: { citaat: string; wat: string; tip: string }[];
+    /** Hoeveel van de spreektijd van jou was, in procenten; berekend in de app. */
+    jouw_aandeel?: number;
+  } | null;
 };
+
+/** Een stukje van een gesprek, zoals de server het hoorde: wie (A of B) en wat. */
+export type Fragment = { start: number; end: number; tekst: string; spreker: "A" | "B"; zeker: boolean };
+export type Sprekers = { gescheiden: boolean; fragmenten: Fragment[] };
 
 /** Gemeten door de server uit de opname. */
 export type Metingen = {

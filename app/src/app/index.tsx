@@ -5,7 +5,8 @@ import {
 import { router, Stack, useFocusEffect } from "expo-router";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { File } from "expo-file-system";
-import { analyse, ApiError, wakeServer, type RecordingUpload } from "../lib/api";
+import { analyse, ApiError, splitSpeakers, wakeServer, type RecordingUpload } from "../lib/api";
+import { zetGesprek } from "../lib/gesprek";
 import type { Chunk } from "../lib/types";
 import { saveSession } from "../lib/storage";
 import { listPlan } from "../lib/plan";
@@ -41,6 +42,7 @@ export default function RecordScreen() {
   const [status, setStatus] = useState<{ msg: string; err?: boolean } | null>(null);
   const ctl = useRef<AbortController | null>(null);
   const [openPlan, setOpenPlan] = useState(0);
+  const [modus, setModus] = useState<"alleen" | "gesprek">("alleen");
 
   useFocusEffect(useCallback(() => { listPlan().then((p) => setOpenPlan(p.filter((i) => !i.done).length)); }, []));
   // Opnames voor de stemanalyse. Ze blijven op het toestel tot de analyse klaar is en worden dan gewist.
@@ -160,19 +162,58 @@ export default function RecordScreen() {
     }
   }
 
+  async function stopListening() {
+    if (!listening) return;
+    // Wacht tot de opname is afgesloten en het laatste stuk tekst binnen is.
+    await new Promise<void>((resolve) => {
+      onEnded.current = resolve;
+      setTimeout(resolve, 4000);
+      ExpoSpeechRecognitionModule.stop();
+    });
+  }
+
+  /** Gesprek: eerst de stemmen laten scheiden, dan kijk je na wie wat zei. */
+  async function runConversation() {
+    await stopListening();
+    const transcript = latestText.current.trim();
+    const uploads = uploadable();
+    if (!uploads.length) {
+      setStatus({ msg: "Voor een gesprek is een opname nodig. Tik op Praat en voer het gesprek met de telefoon tussen jullie in.", err: true });
+      return;
+    }
+    ctl.current = new AbortController();
+    setBusy(true);
+    setStatus({ msg: "Peter haalt de stemmen uit elkaar..." });
+    try {
+      const sprekers = await splitSpeakers(transcript, uploads, ctl.current.signal);
+      const opgenomen = recordings.current;
+      zetGesprek({
+        transcript,
+        uploads,
+        gescheiden: sprekers.gescheiden,
+        fragmenten: sprekers.fragmenten,
+        klaar: () => {
+          deleteRecordings(opgenomen);
+          if (recordings.current === opgenomen) recordings.current = [];
+        },
+      });
+      setStatus(null);
+      router.push("/gesprek");
+    } catch (e) {
+      if (ctl.current?.signal.aborted) setStatus({ msg: "Gestopt." });
+      else setStatus({ msg: e instanceof ApiError ? e.message : "Er ging iets mis. Probeer het opnieuw.", err: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function runAnalysis() {
+    if (modus === "gesprek") return runConversation();
     if (countWords(text) < 30) {
       setStatus({ msg: "Vertel iets meer (minimaal 30 woorden), dan heeft Peter genoeg om patronen te herkennen.", err: true });
       return;
     }
-    if (listening) {
-      // Wacht tot de opname is afgesloten en het laatste stuk tekst binnen is.
-      await new Promise<void>((resolve) => {
-        onEnded.current = resolve;
-        setTimeout(resolve, 4000);
-        ExpoSpeechRecognitionModule.stop();
-      });
-    }
+    await stopListening();
     const transcript = latestText.current.trim();
     ctl.current = new AbortController();
     setBusy(true);
@@ -223,13 +264,38 @@ export default function RecordScreen() {
         <P muted>Vertel hardop waar je vastloopt. Peter luistert naar hoe je het zegt en laat zien welke patronen je denken sturen.</P>
 
         <Card>
+          <View style={[st.segment, { backgroundColor: t.sunk }]} accessibilityRole="tablist">
+            {([["alleen", "Alleen ik"], ["gesprek", "Gesprek met 2"]] as const).map(([key, label]) => {
+              const on = modus === key;
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => setModus(key)}
+                  disabled={busy || listening}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                  style={[st.segmentBtn, on && { backgroundColor: t.surface }]}
+                >
+                  <Text style={{ color: on ? t.ink : t.muted, fontWeight: on ? "700" : "500", fontSize: 15 }}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
           <View style={[st.prompt, { backgroundColor: t.sunk }]}>
-            <Text style={{ color: t.muted, lineHeight: 21 }}>
-              Praat 2 tot 5 minuten vrijuit. Houvast:{" "}
-              <Text style={{ color: t.ink, fontWeight: "600" }}>wat is de situatie nu</Text>,{" "}
-              <Text style={{ color: t.ink, fontWeight: "600" }}>wat wil je in plaats daarvan</Text>, en{" "}
-              <Text style={{ color: t.ink, fontWeight: "600" }}>wat houdt je tegen</Text>?
-            </Text>
+            {modus === "alleen" ? (
+              <Text style={{ color: t.muted, lineHeight: 21 }}>
+                Praat 2 tot 5 minuten vrijuit. Houvast:{" "}
+                <Text style={{ color: t.ink, fontWeight: "600" }}>wat is de situatie nu</Text>,{" "}
+                <Text style={{ color: t.ink, fontWeight: "600" }}>wat wil je in plaats daarvan</Text>, en{" "}
+                <Text style={{ color: t.ink, fontWeight: "600" }}>wat houdt je tegen</Text>?
+              </Text>
+            ) : (
+              <Text style={{ color: t.muted, lineHeight: 21 }}>
+                Leg de telefoon tussen jullie in en voer het gesprek. Daarna haalt Peter de twee stemmen uit elkaar en{" "}
+                <Text style={{ color: t.ink, fontWeight: "600" }}>geef jij aan wie wie is</Text>. Peter kijkt vooral naar jou.
+              </Text>
+            )}
           </View>
 
           <View style={st.micRow}>
@@ -268,7 +334,7 @@ export default function RecordScreen() {
               <Button title="Stop analyse" variant="secondary" onPress={() => ctl.current?.abort()} />
             </View>
           ) : (
-            <Button title="Analyseer met Peter" onPress={runAnalysis} />
+            <Button title={modus === "gesprek" ? "Verder: wie is wie?" : "Analyseer met Peter"} onPress={runAnalysis} />
           )}
           {status && (
             <View style={[st.status, { backgroundColor: status.err ? t.alertSoft : t.sunk }]}>
@@ -314,6 +380,8 @@ export default function RecordScreen() {
 const st = StyleSheet.create({
   page: { padding: 16, gap: 16, paddingBottom: 40 },
   prompt: { borderRadius: 12, padding: 12 },
+  segment: { flexDirection: "row", borderRadius: 12, padding: 3 },
+  segmentBtn: { flex: 1, alignItems: "center", paddingVertical: 9, borderRadius: 10 },
   micRow: { flexDirection: "row", alignItems: "center", gap: 14 },
   mic: { width: 72, height: 72, borderRadius: 36, alignItems: "center", justifyContent: "center" },
   input: { minHeight: 180, borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 16, lineHeight: 23 },
