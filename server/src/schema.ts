@@ -1,3 +1,4 @@
+import type { Metingen } from "./prosody.js";
 import { z } from "zod";
 
 /**
@@ -102,6 +103,19 @@ export const AnalysisSchema = z.object({
     }),
   }),
   veiligheid: z.object({ signaal: z.boolean(), toelichting: z.string() }),
+  stem: z
+    .object({
+      samenvatting: z.string(),
+      momenten: z.array(
+        z.object({ citaat: z.string(), wat: z.string(), betekenis: z.string(), vraag: z.string() }),
+      ),
+    })
+    .nullable(),
 });
 
-export type Analysis = z.infer<typeof AnalysisSchema>;
+type ClaudeAnalysis = z.infer<typeof AnalysisSchema>;
+
+/** Wat de app krijgt: de analyse van Claude, met de gemeten stemcijfers erbij gezet door de server. */
+export type Analysis = Omit<ClaudeAnalysis, "stem"> & {
+  stem: (NonNullable<ClaudeAnalysis["stem"]> & { metingen?: Metingen }) | null;
+};

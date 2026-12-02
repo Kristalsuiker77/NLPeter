@@ -1,4 +1,4 @@
-import type { Analysis } from "./types";
+import type { Analysis, Chunk } from "./types";
 
 const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:8787";
 // Sleutel die de server verwacht. Staat in de app zelf, dus het is een slot tegen
@@ -17,6 +17,9 @@ const MESSAGES: Record<string, string> = {
 
 export class ApiError extends Error {}
 
+/** Een opname op het toestel met de woordtijden die de spraakherkenning gaf. */
+export type RecordingUpload = { uri: string; chunks: Chunk[] };
+
 /**
  * Wekt de server alvast. Een gratis server slaapt na een kwartier zonder verkeer en
  * heeft dan ongeveer een minuut nodig om op te starten. Terwijl jij praat, wordt hij wakker.
@@ -25,18 +28,28 @@ export function wakeServer(): void {
   fetch(`${API_URL}/health`).catch(() => {});
 }
 
-export async function analyse(transcript: string, signal?: AbortSignal): Promise<Analysis> {
+export async function analyse(
+  transcript: string,
+  recordings: RecordingUpload[] = [],
+  signal?: AbortSignal,
+): Promise<Analysis> {
+  const headers: Record<string, string> = APP_TOKEN ? { authorization: `Bearer ${APP_TOKEN}` } : {};
+  let body: string | FormData;
+  if (recordings.length) {
+    // Met opnames: tekst, woordtijden en geluid samen. De server meet de stem en bewaart niets.
+    const form = new FormData();
+    form.append("data", JSON.stringify({ transcript, recordings: recordings.map((r) => ({ chunks: r.chunks })) }));
+    recordings.forEach((r, i) => {
+      form.append(`audio${i}`, { uri: r.uri, name: `opname${i}.wav`, type: "audio/wav" } as unknown as Blob);
+    });
+    body = form;
+  } else {
+    headers["content-type"] = "application/json";
+    body = JSON.stringify({ transcript });
+  }
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/analyse`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(APP_TOKEN ? { authorization: `Bearer ${APP_TOKEN}` } : {}),
-      },
-      body: JSON.stringify({ transcript }),
-      signal,
-    });
+    res = await fetch(`${API_URL}/analyse`, { method: "POST", headers, body, signal });
   } catch (e) {
     if (signal?.aborted) throw e;
     throw new ApiError("Geen verbinding met Peter. Controleer je internet en probeer het opnieuw.");

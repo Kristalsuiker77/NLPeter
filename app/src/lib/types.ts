@@ -55,7 +55,28 @@ export type Analysis = {
     };
   };
   veiligheid: { signaal: boolean; toelichting: string };
+  /** Ontbreekt bij sessies van voor de stemanalyse, en is null als er geen opname was. */
+  stem?: {
+    samenvatting: string;
+    momenten: { citaat: string; wat: string; betekenis: string; vraag: string }[];
+    metingen?: Metingen;
+  } | null;
 };
+
+/** Gemeten door de server uit de opname. */
+export type Metingen = {
+  spreektijd_s: number;
+  woorden_per_minuut: number | null;
+  pauzes: number;
+  gem_pauze_s: number | null;
+  toonhoogte_hz: number | null;
+  toonbereik_halve_tonen: number | null;
+  volumebereik_db: number | null;
+  aarzelingen: number;
+};
+
+/** Woordtijden uit de spraakherkenning; `at` is wanneer dit stuk binnenkwam, in ms na de start van de opname. */
+export type Chunk = { at: number; segments: { s: number; e: number; t: string }[] };
 
 export type Session = {
   id: string;

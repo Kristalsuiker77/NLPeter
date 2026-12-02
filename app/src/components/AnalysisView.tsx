@@ -2,6 +2,7 @@ import { Linking, StyleSheet, Text, View } from "react-native";
 import type { Analysis } from "../lib/types";
 import { useTheme } from "../lib/theme";
 import { Button, Card, Chip, H2, H3, Label, P, Quote } from "./ui";
+import { VoiceCard } from "./VoiceCard";
 
 const LEVELS = [
   ["missie", "Missie"],
@@ -125,6 +126,8 @@ export function AnalysisView({ a }: { a: Analysis }) {
       </Card>
 
       {a.verandertaal && <ChangeTalk vt={a.verandertaal} />}
+
+      {a.stem && <VoiceCard stem={a.stem} />}
 
       <Card>
         <H2>Overtuigingen</H2>
