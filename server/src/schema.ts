@@ -119,11 +119,21 @@ export const AnalysisSchema = z.object({
       ),
     })
     .nullable(),
+  gesprek: z
+    .object({
+      samenvatting: z.string(),
+      wat_goed_gaat: z.string(),
+      aansluiten: z.string(),
+      momenten: z.array(z.object({ citaat: z.string(), wat: z.string(), tip: z.string() })),
+    })
+    .nullable()
+    .optional(),
 });
 
 type ClaudeAnalysis = z.infer<typeof AnalysisSchema>;
 
 /** Wat de app krijgt: de analyse van Claude, met de gemeten stemcijfers erbij gezet door de server. */
-export type Analysis = Omit<ClaudeAnalysis, "stem"> & {
+export type Analysis = Omit<ClaudeAnalysis, "stem" | "gesprek"> & {
   stem: (NonNullable<ClaudeAnalysis["stem"]> & { metingen?: Metingen }) | null;
+  gesprek: NonNullable<ClaudeAnalysis["gesprek"]> | null;
 };

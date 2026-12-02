@@ -4,7 +4,7 @@ import { Hono, type Context } from "hono";
 import { stream } from "hono/streaming";
 import Anthropic from "@anthropic-ai/sdk";
 import { analyseTranscript, AnalyseError } from "./analyse.js";
-import { measureSpeech, type Chunk, type Recording, type SpeechMeasurement } from "./prosody.js";
+import { measureSpeech, type Nagekeken, type Chunk, type Recording, type SpeechMeasurement } from "./prosody.js";
 
 // Alleen de app kent deze sleutel. Zonder sleutel kan iedereen die het adres vindt
 // analyses laten draaien op jouw Claude-rekening. Lokaal mag hij leeg blijven.
@@ -49,7 +49,7 @@ function readChunks(raw: unknown, budget: { left: number }): Chunk[] {
   return chunks;
 }
 
-type Parsed = { transcript: string; recordings: Recording[]; gesprek: boolean };
+type Parsed = { transcript: string; recordings: Recording[]; gesprek: boolean; nagekeken: Nagekeken | undefined };
 
 /** Leest het verzoek: JSON met alleen tekst, of multipart met tekst, woordtijden en opnames. */
 async function readRequest(c: Context): Promise<Parsed | null> {
@@ -57,11 +57,11 @@ async function readRequest(c: Context): Promise<Parsed | null> {
   if (!type.startsWith("multipart/form-data")) {
     const body = (await c.req.json().catch(() => null)) as { transcript?: unknown } | null;
     if (!body) return null;
-    return { transcript: String(body.transcript ?? "").trim(), recordings: [], gesprek: false };
+    return { transcript: String(body.transcript ?? "").trim(), recordings: [], gesprek: false, nagekeken: undefined };
   }
   const form = await c.req.parseBody({ all: false }).catch(() => null);
   if (!form || typeof form.data !== "string") return null;
-  let data: { transcript?: unknown; recordings?: unknown; gesprek?: unknown };
+  let data: { transcript?: unknown; recordings?: unknown; gesprek?: unknown; nagekeken?: unknown };
   try {
     data = JSON.parse(form.data);
   } catch {
@@ -78,7 +78,20 @@ async function readRequest(c: Context): Promise<Parsed | null> {
       chunks: readChunks((meta[i] as { chunks?: unknown } | null)?.chunks, budget),
     });
   }
-  return { transcript: String(data.transcript ?? "").trim(), recordings, gesprek: data.gesprek === true };
+  return {
+    transcript: String(data.transcript ?? "").trim(),
+    recordings,
+    gesprek: data.gesprek === true,
+    nagekeken: readNagekeken(data.nagekeken),
+  };
+}
+
+function readNagekeken(raw: unknown): Nagekeken | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { labels, ik } = raw as { labels?: unknown; ik?: unknown };
+  if (ik !== "A" && ik !== "B" || !Array.isArray(labels) || labels.length > MAX_SEGMENTS) return undefined;
+  if (!labels.every((l) => l === "A" || l === "B")) return undefined;
+  return { labels: labels as ("A" | "B")[], ik };
 }
 
 // Eenvoudige limiet per IP, in het geheugen. Vervang door iets duurzaams voor productie.
@@ -117,7 +130,7 @@ app.post("/analyse", async (c) => {
   if (Number(c.req.header("content-length") ?? 0) > MAX_BODY_BYTES) return c.json({ error: "too_long" }, 413);
   const parsed = await readRequest(c);
   if (!parsed) return c.json({ error: "invalid_request" }, 400);
-  const { transcript, recordings, gesprek } = parsed;
+  const { transcript, recordings, gesprek, nagekeken } = parsed;
   const words = transcript.match(/\S+/g)?.length ?? 0;
   if (words < MIN_WORDS) return c.json({ error: "too_short" }, 400);
   if (transcript.length > MAX_CHARS) return c.json({ error: "too_long" }, 400);
@@ -138,13 +151,15 @@ app.post("/analyse", async (c) => {
       let speech: SpeechMeasurement | null = null;
       if (recordings.length) {
         try {
-          speech = measureSpeech(recordings, transcript, { gesprek });
+          speech = measureSpeech(recordings, transcript, { gesprek, nagekeken });
         } catch (e) {
           console.error("Stemmeting mislukt:", e instanceof Error ? e.message : "onbekend");
         }
         recordings.length = 0;
       }
-      const analysis = await analyseTranscript(transcript, speech);
+      // Bij een nagekeken gesprek krijgt Peter het transcript per beurt (Jij / Ander).
+      const conversation = gesprek && speech?.gesprekstekst ? speech.gesprekstekst : null;
+      const analysis = await analyseTranscript(conversation ?? transcript, speech, { gesprek: conversation !== null });
       // Bij een gesprek krijgt de app ook de verdeling over sprekers, zodat je die kunt nakijken.
       await s.write(JSON.stringify({ analysis, ...(speech?.sprekers ? { sprekers: speech.sprekers } : {}) }));
     } catch (e) {
@@ -154,6 +169,32 @@ app.post("/analyse", async (c) => {
       clearInterval(keepalive);
     }
   });
+});
+
+// Gesprek: eerst de opname in sprekers verdelen, zodat de gebruiker kan nakijken wie wat zei.
+// Geen Claude, alleen meten; de opname wordt in het geheugen verwerkt en daarna weggegooid.
+const splitHits = new Map<string, number[]>();
+app.post("/sprekers", async (c) => {
+  if (!authorized(c.req.header("authorization"))) return c.json({ error: "unauthorized" }, 401);
+  const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? "onbekend";
+  const now = Date.now();
+  const recent = (splitHits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
+  if (recent.length >= MAX_PER_WINDOW * 3) return c.json({ error: "rate_limited" }, 429);
+  recent.push(now);
+  splitHits.set(ip, recent);
+
+  if (Number(c.req.header("content-length") ?? 0) > MAX_BODY_BYTES) return c.json({ error: "too_long" }, 413);
+  const parsed = await readRequest(c);
+  if (!parsed || !parsed.recordings.length) return c.json({ error: "invalid_request" }, 400);
+  try {
+    const speech = measureSpeech(parsed.recordings, parsed.transcript, { gesprek: true });
+    parsed.recordings.length = 0;
+    if (!speech?.sprekers) return c.json({ error: "too_short" }, 400);
+    return c.json({ sprekers: speech.sprekers });
+  } catch (e) {
+    console.error("Sprekers scheiden mislukt:", e instanceof Error ? e.message : "onbekend");
+    return c.json({ error: "server" }, 500);
+  }
 });
 
 const port = Number(process.env.PORT ?? 8787);

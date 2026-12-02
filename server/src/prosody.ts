@@ -27,7 +27,16 @@ export type Metingen = {
 
 export type Fragment = { start: number; end: number; tekst: string; spreker: "A" | "B"; zeker: boolean };
 export type Sprekers = { gescheiden: boolean; fragmenten: Fragment[] };
-export type SpeechMeasurement = { metingen: Metingen; tabel: string; sprekers?: Sprekers };
+export type SpeechMeasurement = {
+  metingen: Metingen;
+  tabel: string;
+  sprekers?: Sprekers;
+  /** Bij een gesprek met bekende sprekers: het transcript per beurt, als "Jij: ..." en "Ander: ...". */
+  gesprekstekst?: string;
+};
+
+/** Door de gebruiker nagekeken sprekers: per fragment A of B, en wie de gebruiker is. */
+export type Nagekeken = { labels: ("A" | "B")[]; ik: "A" | "B" };
 
 const FRAME_MS = 10;
 const MIN_PITCH = 70;
@@ -409,7 +418,7 @@ const mmss = (ms: number) => {
 export function measureSpeech(
   recordings: Recording[],
   transcript: string,
-  opts: { gesprek?: boolean } = {},
+  opts: { gesprek?: boolean; nagekeken?: Nagekeken } = {},
 ): SpeechMeasurement | null {
   const tracks: { chunks: Chunk[]; track: Track }[] = [];
   for (const r of recordings) {
@@ -497,8 +506,15 @@ export function measureSpeech(
   });
 
   // Bij een gesprek: wie praat er? Daarna vergelijken we elk fragment met de eigen spreker.
-  const split = opts.gesprek ? splitSpeakers(rows.map((r) => ({ hz: r.hz, mfcc: r.mfcc }))) : null;
+  // Heeft de gebruiker de sprekers al nagekeken, dan gebruiken we die indeling (als het aantal fragmenten klopt).
+  const checked = opts.gesprek && opts.nagekeken?.labels.length === rows.length ? opts.nagekeken : undefined;
+  const split = checked
+    ? { gescheiden: true, labels: checked.labels, zeker: checked.labels.map(() => true) }
+    : opts.gesprek
+      ? splitSpeakers(rows.map((r) => ({ hz: r.hz, mfcc: r.mfcc })))
+      : null;
   const twoVoices = split?.gescheiden ?? false;
+  const nameOf = (label: "A" | "B") => (checked ? (label === checked.ik ? "jij" : "ander") : `spreker ${label}`);
   const groupOf = (i: number) => (twoVoices ? split!.labels[i] : "A");
 
   // Vergelijk elk fragment met een gewoon fragment van deze spreker (mediaan over fragmenten),
@@ -564,7 +580,7 @@ export function measureSpeech(
       parts.push(`${r.hes} aarzeling${r.hes > 1 ? "en" : ""}`);
     }
     const text = r.p.words.map((w) => w.text).join(" ");
-    const who = twoVoices ? ` spreker ${split!.labels[i]}${split!.zeker[i] ? "" : "?"}` : "";
+    const who = twoVoices ? ` ${nameOf(split!.labels[i])}${split!.zeker[i] ? "" : "?"}` : "";
     return { line: `[${i + 1}] ${mmss(r.p.start)}${who} "${text}" | ${parts.join(" | ")}`, marked: marks.length > 0 };
   });
 
@@ -576,14 +592,29 @@ export function measureSpeech(
 
   if (opts.gesprek) {
     header.push(
-      twoVoices
+      checked
+        ? "Dit is een gesprek tussen twee personen. De gebruiker heeft per fragment aangegeven wie er praat: jij is de gebruiker, ander de gesprekspartner. Elk fragment is vergeleken met hoe die spreker zelf gewoonlijk praat; de algemene cijfers gelden voor beide samen."
+        : twoVoices
         ? "Dit is een gesprek tussen twee personen. De sprekers zijn automatisch gescheiden op stem: A praat het eerst, B is de ander; een vraagteken betekent onzeker. Elk fragment is vergeleken met hoe die spreker zelf gewoonlijk praat; de algemene cijfers gelden voor beide samen."
         : "Dit zou een gesprek tussen twee personen zijn, maar er zijn geen twee duidelijk verschillende stemmen gevonden. Behandel het als één spreker en zeg dat erbij.",
     );
   }
+  // Transcript per beurt: opeenvolgende fragmenten van dezelfde persoon worden één beurt.
+  let gesprekstekst: string | undefined;
+  if (checked) {
+    const turns: { who: string; text: string[] }[] = [];
+    rows.forEach((r, i) => {
+      const who = checked.labels[i] === checked.ik ? "Jij" : "Ander";
+      const text = r.p.words.map((w) => w.text).join(" ");
+      if (turns.length && turns[turns.length - 1].who === who) turns[turns.length - 1].text.push(text);
+      else turns.push({ who, text: [text] });
+    });
+    gesprekstekst = turns.map((t) => `${t.who}: ${t.text.join(" ")}`).join("\n");
+  }
   return {
     metingen,
     tabel: [...header, "Per fragment:", ...kept.map((l) => l.line)].join("\n"),
+    ...(gesprekstekst ? { gesprekstekst } : {}),
     ...(split
       ? {
           sprekers: {

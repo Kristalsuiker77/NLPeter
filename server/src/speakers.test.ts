@@ -113,3 +113,18 @@ test("zonder gespreksmodus geen sprekers", () => {
   const m = measureSpeech([conversation(turnsOf(solo, solo, 6), 3)], "");
   assert.equal(m?.sprekers, undefined);
 });
+
+test("nagekeken sprekers geven een transcript per beurt", () => {
+  const man = { f0: 115, scale: 1, amp: 1 };
+  const woman = { f0: 205, scale: 1.17, amp: 0.9 };
+  const turns = turnsOf(man, woman, 6);
+  const rec = conversation(turns, 13);
+  const first = measureSpeech([rec], "", { gesprek: true });
+  const labels = first!.sprekers!.fragmenten.map((f) => f.spreker);
+  const m = measureSpeech([rec], "", { gesprek: true, nagekeken: { labels, ik: "B" } });
+  assert.ok(m?.gesprekstekst, "gesprekstekst verwacht");
+  assert.match(m!.gesprekstekst!, /^Ander: /);
+  assert.match(m!.gesprekstekst!, /\nJij: /);
+  assert.match(m!.tabel, / jij "/);
+  assert.match(m!.tabel, /gebruiker heeft per fragment aangegeven/);
+});
