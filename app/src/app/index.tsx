@@ -195,6 +195,8 @@ export default function RecordScreen() {
           </Pressable>
         </View>
 
+        <Button title="Proef: gesprek met twee personen" variant="secondary" onPress={() => router.push("/gesprek")} />
+
         <View style={{ gap: 6 }}>
           <P muted>
             Privacy: spraak wordt waar mogelijk op je toestel omgezet naar tekst. Alleen de tekst gaat naar Peter voor
