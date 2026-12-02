@@ -40,23 +40,7 @@
             "com.google.android.googlequicksearchbox"
           ]
         }
-      ],
-      [
-        "expo-build-properties",
-        {
-          "ios": {
-            "deploymentTarget": "17.0",
-            "extraPods": [
-              {
-                "name": "FluidAudio",
-                "git": "https://github.com/FluidInference/FluidAudio.git",
-                "tag": "v0.18.5"
-              }
-            ]
-          }
-        }
-      ],
-      "./plugins/withFluidAudioPackageName"
+      ]
     ],
     "scheme": "nlpeter",
     "experiments": {

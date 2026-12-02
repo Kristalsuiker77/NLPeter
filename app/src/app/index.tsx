@@ -11,6 +11,7 @@ import { saveSession } from "../lib/storage";
 import { listPlan } from "../lib/plan";
 import { useTheme } from "../lib/theme";
 import { Button, Card, Label, P } from "../components/ui";
+import { KleurenKnopIcoon } from "../components/KleurenKiezer";
 
 const countWords = (s: string) => s.trim().match(/\S+/g)?.length ?? 0;
 
@@ -199,11 +200,22 @@ export default function RecordScreen() {
       <Stack.Screen
         options={{
           headerRight: () => (
-            <Pressable onPress={() => router.push("/plan")} hitSlop={10} accessibilityRole="button">
-              <Text style={{ color: t.accent, fontSize: 16, fontWeight: "600" }}>
-                {openPlan ? `Mijn plan (${openPlan})` : "Mijn plan"}
-              </Text>
-            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 18 }}>
+              <Pressable
+                onPress={() => router.push("/kleuren")}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Kleuren kiezen"
+                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+              >
+                <KleurenKnopIcoon />
+              </Pressable>
+              <Pressable onPress={() => router.push("/plan")} hitSlop={10} accessibilityRole="button">
+                <Text style={{ color: t.accent, fontSize: 16, fontWeight: "600" }}>
+                  {openPlan ? `Mijn plan (${openPlan})` : "Mijn plan"}
+                </Text>
+              </Pressable>
+            </View>
           ),
         }}
       />
@@ -285,8 +297,6 @@ export default function RecordScreen() {
             <Text style={{ color: t.muted, fontSize: 13 }}>Je analyses terugzien</Text>
           </Pressable>
         </View>
-
-        <Button title="Proef: gesprek met twee personen" variant="secondary" onPress={() => router.push("/gesprek")} />
 
         <View style={{ gap: 6 }}>
           <P muted>

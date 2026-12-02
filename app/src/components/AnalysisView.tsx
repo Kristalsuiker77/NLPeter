@@ -59,13 +59,13 @@ const pointStyle = (t: Theme) => ({
 function SectionHeader({ n, title, sub, strong }: { n: number; title: string; sub: string; strong?: boolean }) {
   const t = useTheme();
   return (
-    <View style={[st.section, { backgroundColor: strong ? t.accent : t.sunk }]} accessibilityRole="header">
-      <View style={[st.sectionNum, { backgroundColor: strong ? t.accentInk : t.surface }]}>
-        <Text style={{ color: strong ? t.accent : t.ink, fontWeight: "800", fontSize: 16 }}>{n}</Text>
+    <View style={[st.section, { backgroundColor: strong ? t.accent : t.skin }]} accessibilityRole="header">
+      <View style={[st.sectionNum, { backgroundColor: strong ? t.accentInk : t.skinInk }]}>
+        <Text style={{ color: strong ? t.accent : t.skin, fontWeight: "800", fontSize: 16 }}>{n}</Text>
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={[st.sectionTitle, { color: strong ? t.accentInk : t.ink }]}>{title}</Text>
-        <Text style={{ color: strong ? t.accentInk : t.muted, opacity: strong ? 0.85 : 1, fontSize: 14 }}>{sub}</Text>
+        <Text style={[st.sectionTitle, { color: strong ? t.accentInk : t.skinInk }]}>{title}</Text>
+        <Text style={{ color: strong ? t.accentInk : t.skinInk, opacity: strong ? 0.85 : 1, fontSize: 14 }}>{sub}</Text>
       </View>
     </View>
   );
