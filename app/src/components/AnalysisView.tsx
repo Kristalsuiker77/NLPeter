@@ -5,6 +5,7 @@ import type { Analysis, PlanItem } from "../lib/types";
 import { addToPlan, listPlan, planId } from "../lib/plan";
 import { useTheme, type Theme } from "../lib/theme";
 import { Button, Card, Chip, H2, H3, Label, P, Quote } from "./ui";
+import { VoiceCard } from "./VoiceCard";
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : lo));
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -401,6 +402,8 @@ export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string 
       )}
 
       {a.verandertaal && <Readiness vt={a.verandertaal} />}
+
+      {a.stem && <VoiceCard stem={a.stem} />}
 
       {a.waarden.length > 0 && (
         <Card>

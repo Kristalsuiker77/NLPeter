@@ -4,13 +4,32 @@ import {
 } from "react-native";
 import { router, Stack, useFocusEffect } from "expo-router";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
-import { analyse, ApiError, wakeServer } from "../lib/api";
+import { File } from "expo-file-system";
+import { analyse, ApiError, wakeServer, type RecordingUpload } from "../lib/api";
+import type { Chunk } from "../lib/types";
 import { saveSession } from "../lib/storage";
 import { listPlan } from "../lib/plan";
 import { useTheme } from "../lib/theme";
 import { Button, Card, Label, P } from "../components/ui";
 
 const countWords = (s: string) => s.trim().match(/\S+/g)?.length ?? 0;
+
+// Boven deze grootte gaat alleen de tekst mee (ongeveer 17 minuten opname).
+const MAX_AUDIO_BYTES = 32 * 1024 * 1024;
+
+type Recording = { uri: string | null; startedAt: number; chunks: Chunk[] };
+
+function deleteRecordings(list: Recording[]) {
+  for (const r of list) {
+    if (!r.uri) continue;
+    try {
+      const f = new File(r.uri);
+      if (f.exists) f.delete();
+    } catch {
+      // Het besturingssysteem ruimt de cachemap ook zelf op.
+    }
+  }
+}
 
 export default function RecordScreen() {
   const t = useTheme();
@@ -23,6 +42,16 @@ export default function RecordScreen() {
   const [openPlan, setOpenPlan] = useState(0);
 
   useFocusEffect(useCallback(() => { listPlan().then((p) => setOpenPlan(p.filter((i) => !i.done).length)); }, []));
+  // Opnames voor de stemanalyse. Ze blijven op het toestel tot de analyse klaar is en worden dan gewist.
+  const recordings = useRef<Recording[]>([]);
+  const current = useRef<Recording | null>(null);
+  const onEnded = useRef<(() => void) | null>(null);
+  // Altijd de nieuwste tekst, ook binnen een lopende functie.
+  const latestText = useRef("");
+  const updateText = (value: string) => {
+    latestText.current = value;
+    setText(value);
+  };
 
   useEffect(() => {
     wakeServer();
@@ -32,15 +61,39 @@ export default function RecordScreen() {
     return () => sub.remove();
   }, []);
 
+  useSpeechRecognitionEvent("audiostart", (e) => {
+    current.current = { uri: e.uri, startedAt: e.timestamp ?? Date.now(), chunks: [] };
+  });
+  useSpeechRecognitionEvent("audioend", (e) => {
+    const rec = current.current;
+    current.current = null;
+    if (!rec) return;
+    rec.uri = e.uri ?? rec.uri;
+    if (rec.uri) recordings.current.push(rec);
+  });
   useSpeechRecognitionEvent("start", () => setListening(true));
   useSpeechRecognitionEvent("end", () => {
     setListening(false);
     setPartial("");
+    onEnded.current?.();
+    onEnded.current = null;
   });
   useSpeechRecognitionEvent("result", (e) => {
     const said = e.results[0]?.transcript ?? "";
     if (e.isFinal) {
-      if (said.trim()) setText((prev) => (prev && !/\s$/.test(prev) ? prev + " " : prev) + said.trim());
+      // Woordtijden bewaren; een eindresultaat kan ook net na het einde van de opname binnenkomen.
+      const segments = e.results[0]?.segments ?? [];
+      const rec = current.current ?? recordings.current[recordings.current.length - 1];
+      if (rec && segments.length) {
+        rec.chunks.push({
+          at: Date.now() - rec.startedAt,
+          segments: segments.map((s) => ({ s: s.startTimeMillis, e: s.endTimeMillis, t: s.segment })),
+        });
+      }
+      if (said.trim()) {
+        const prev = latestText.current;
+        updateText((prev && !/\s$/.test(prev) ? prev + " " : prev) + said.trim());
+      }
       setPartial("");
     } else {
       setPartial(said);
@@ -74,23 +127,61 @@ export default function RecordScreen() {
       addsPunctuation: true,
       // Liever op het toestel zelf, zodat je stem het toestel niet verlaat.
       requiresOnDeviceRecognition: ExpoSpeechRecognitionModule.supportsOnDeviceRecognition(),
+      // Opname bewaren voor de stemanalyse: 16 kHz, 16 bit, zodat het bestand klein blijft.
+      recordingOptions: { persist: true, outputSampleRate: 16000, outputEncoding: "pcmFormatInt16" },
     });
   }
 
+  /** De opnames die meegaan; te groot of onleesbaar betekent: alleen tekst. */
+  function uploadable(): RecordingUpload[] {
+    let total = 0;
+    const list: RecordingUpload[] = [];
+    for (const r of recordings.current) {
+      if (!r.uri) continue;
+      try {
+        const f = new File(r.uri);
+        if (!f.exists) continue;
+        total += f.size ?? 0;
+      } catch {
+        continue;
+      }
+      list.push({ uri: r.uri, chunks: r.chunks });
+    }
+    return total > 0 && total <= MAX_AUDIO_BYTES ? list : [];
+  }
+
+  function changeText(value: string) {
+    updateText(value);
+    if (!value.trim()) {
+      // Opnieuw beginnen: oude opnames horen niet meer bij dit verhaal.
+      deleteRecordings(recordings.current);
+      recordings.current = [];
+    }
+  }
+
   async function runAnalysis() {
-    const transcript = text.trim();
-    if (countWords(transcript) < 30) {
+    if (countWords(text) < 30) {
       setStatus({ msg: "Vertel iets meer (minimaal 30 woorden), dan heeft Peter genoeg om patronen te herkennen.", err: true });
       return;
     }
-    if (listening) ExpoSpeechRecognitionModule.stop();
+    if (listening) {
+      // Wacht tot de opname is afgesloten en het laatste stuk tekst binnen is.
+      await new Promise<void>((resolve) => {
+        onEnded.current = resolve;
+        setTimeout(resolve, 4000);
+        ExpoSpeechRecognitionModule.stop();
+      });
+    }
+    const transcript = latestText.current.trim();
     ctl.current = new AbortController();
     setBusy(true);
     setStatus({ msg: "Peter luistert naar je woorden en zoekt patronen. Dit duurt 1 tot 2 minuten. Laat de app zolang open." });
     try {
-      const analysis = await analyse(transcript, ctl.current.signal);
+      const analysis = await analyse(transcript, uploadable(), ctl.current.signal);
       const id = Date.now().toString(36);
       await saveSession({ id, at: Date.now(), transcript, analysis });
+      deleteRecordings(recordings.current);
+      recordings.current = [];
       setStatus(null);
       router.push({ pathname: "/analyse/[id]", params: { id } });
     } catch (e) {
@@ -149,7 +240,7 @@ export default function RecordScreen() {
           <Label>Transcript</Label>
           <TextInput
             value={text}
-            onChangeText={setText}
+            onChangeText={changeText}
             multiline
             placeholder="Bijvoorbeeld: Ik zit al drie jaar in dezelfde baan en ik weet dat ik iets anders wil, maar..."
             placeholderTextColor={t.muted}
@@ -199,8 +290,9 @@ export default function RecordScreen() {
 
         <View style={{ gap: 6 }}>
           <P muted>
-            Privacy: spraak wordt waar mogelijk op je toestel omgezet naar tekst. Alleen de tekst gaat naar Peter voor
-            de analyse en wordt daar niet bewaard. Je sessies blijven op dit toestel.
+            Privacy: spraak wordt waar mogelijk op je toestel omgezet naar tekst. Voor de analyse gaan je tekst en je
+            opname naar Peter. De opname wordt daar alleen gemeten (tempo, pauzes, toonhoogte en volume) en niets wordt
+            bewaard. Na de analyse wist de app de opname ook van je toestel. Je sessies blijven op dit toestel.
           </P>
           <P muted>NLPeter is een coachingshulpmiddel, geen therapie of diagnose. Bij een crisis: bel 113 via 0800-0113.</P>
         </View>
