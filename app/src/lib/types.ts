@@ -4,6 +4,8 @@ export type Analysis = {
   huidige_situatie: string;
   gewenste_situatie: string;
   kernshift: string;
+  /** Ontbreekt bij analyses van vóór december 2026. */
+  opvallend?: { titel: string; uitleg: string; soort: "kracht" | "valkuil" | "patroon" }[];
   vak: {
     visueel: number;
     auditief: number;
@@ -44,7 +46,7 @@ export type Analysis = {
     knelpunt: "omgeving" | "gedrag" | "vaardigheden" | "overtuigingen_waarden" | "identiteit" | "missie";
   };
   advies: {
-    stappen: { titel: string; uitleg: string; oefening: string }[];
+    stappen: { titel: string; uitleg: string; oefening: string; wanneer?: string }[];
     reflectievragen: string[];
     welgevormd_doel: {
       positief: string;
@@ -62,4 +64,18 @@ export type Session = {
   at: number;
   transcript: string;
   analysis: Analysis;
+};
+
+/** Een advies dat iemand heeft bewaard om mee aan de slag te gaan. */
+export type PlanItem = {
+  id: string;
+  sessionId: string;
+  savedAt: number;
+  titel: string;
+  uitleg: string;
+  oefening: string;
+  wanneer?: string;
+  /** De kernshift van de sessie waar het advies uit komt. */
+  bron: string;
+  done: boolean;
 };

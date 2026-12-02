@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, AppState, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
-import { router } from "expo-router";
+import { router, Stack, useFocusEffect } from "expo-router";
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from "expo-speech-recognition";
 import { analyse, ApiError, wakeServer } from "../lib/api";
 import { saveSession } from "../lib/storage";
+import { listPlan } from "../lib/plan";
 import { useTheme } from "../lib/theme";
 import { Button, Card, Label, P } from "../components/ui";
 
@@ -19,6 +20,9 @@ export default function RecordScreen() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<{ msg: string; err?: boolean } | null>(null);
   const ctl = useRef<AbortController | null>(null);
+  const [openPlan, setOpenPlan] = useState(0);
+
+  useFocusEffect(useCallback(() => { listPlan().then((p) => setOpenPlan(p.filter((i) => !i.done).length)); }, []));
 
   useEffect(() => {
     wakeServer();
@@ -101,6 +105,17 @@ export default function RecordScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <Stack.Screen
+        options={{
+          headerRight: () => (
+            <Pressable onPress={() => router.push("/plan")} hitSlop={10} accessibilityRole="button">
+              <Text style={{ color: t.accent, fontSize: 16, fontWeight: "600" }}>
+                {openPlan ? `Mijn plan (${openPlan})` : "Mijn plan"}
+              </Text>
+            </Pressable>
+          ),
+        }}
+      />
       <ScrollView contentContainerStyle={st.page} keyboardShouldPersistTaps="handled">
         <P muted>Vertel hardop waar je vastloopt. Peter luistert naar hoe je het zegt en laat zien welke patronen je denken sturen.</P>
 
@@ -159,7 +174,26 @@ export default function RecordScreen() {
           )}
         </Card>
 
-        <Button title="Eerdere sessies" variant="secondary" onPress={() => router.push("/sessies")} />
+        <View style={st.menu}>
+          <Pressable
+            onPress={() => router.push("/plan")}
+            accessibilityRole="button"
+            style={({ pressed }) => [st.tile, { backgroundColor: t.accentSoft, borderColor: t.accent, opacity: pressed ? 0.85 : 1 }]}
+          >
+            <Text style={[st.tileTitle, { color: t.ink }]}>Mijn plan</Text>
+            <Text style={{ color: t.muted, fontSize: 13 }}>
+              {openPlan ? `${openPlan} ${openPlan === 1 ? "advies" : "adviezen"} om te doen` : "Je bewaarde adviezen"}
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => router.push("/sessies")}
+            accessibilityRole="button"
+            style={({ pressed }) => [st.tile, { backgroundColor: t.surface, borderColor: t.line, opacity: pressed ? 0.85 : 1 }]}
+          >
+            <Text style={[st.tileTitle, { color: t.ink }]}>Eerdere sessies</Text>
+            <Text style={{ color: t.muted, fontSize: 13 }}>Je analyses terugzien</Text>
+          </Pressable>
+        </View>
 
         <View style={{ gap: 6 }}>
           <P muted>
@@ -180,4 +214,7 @@ const st = StyleSheet.create({
   mic: { width: 72, height: 72, borderRadius: 36, alignItems: "center", justifyContent: "center" },
   input: { minHeight: 180, borderWidth: 1, borderRadius: 12, padding: 12, fontSize: 16, lineHeight: 23 },
   status: { borderRadius: 10, padding: 12 },
+  menu: { flexDirection: "row", gap: 12 },
+  tile: { flex: 1, borderWidth: 1, borderRadius: 14, padding: 14, gap: 4, minHeight: 76 },
+  tileTitle: { fontSize: 16, fontWeight: "700" },
 });

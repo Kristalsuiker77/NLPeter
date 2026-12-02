@@ -9,6 +9,13 @@ export const AnalysisSchema = z.object({
   huidige_situatie: z.string(),
   gewenste_situatie: z.string(),
   kernshift: z.string(),
+  opvallend: z.array(
+    z.object({
+      titel: z.string(),
+      uitleg: z.string(),
+      soort: z.enum(["kracht", "valkuil", "patroon"]),
+    }),
+  ),
   vak: z.object({
     visueel: z.number(),
     auditief: z.number(),
@@ -90,7 +97,7 @@ export const AnalysisSchema = z.object({
   }),
   advies: z.object({
     stappen: z.array(
-      z.object({ titel: z.string(), uitleg: z.string(), oefening: z.string() }),
+      z.object({ titel: z.string(), uitleg: z.string(), oefening: z.string(), wanneer: z.string() }),
     ),
     reflectievragen: z.array(z.string()),
     welgevormd_doel: z.object({

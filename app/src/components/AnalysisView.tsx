@@ -1,100 +1,337 @@
-import { Linking, StyleSheet, Text, View } from "react-native";
-import type { Analysis } from "../lib/types";
-import { useTheme } from "../lib/theme";
+import { useEffect, useState } from "react";
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { router } from "expo-router";
+import type { Analysis, PlanItem } from "../lib/types";
+import { addToPlan, listPlan, planId } from "../lib/plan";
+import { useTheme, type Theme } from "../lib/theme";
 import { Button, Card, Chip, H2, H3, Label, P, Quote } from "./ui";
-
-const LEVELS = [
-  ["missie", "Missie"],
-  ["identiteit", "Identiteit"],
-  ["overtuigingen_waarden", "Overtuigingen en waarden"],
-  ["vaardigheden", "Vaardigheden"],
-  ["gedrag", "Gedrag"],
-  ["omgeving", "Omgeving"],
-] as const;
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : lo));
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-const SOORT: Record<Analysis["verandertaal"]["uitspraken"][number]["soort"], string> = {
-  wens: "Wens",
-  vermogen: "Vermogen",
-  reden: "Reden",
-  noodzaak: "Noodzaak",
-  commitment: "Commitment",
-  activering: "Bereidheid",
-  stappen: "Al gezette stap",
+// Gewone woorden voor de vaktermen uit de analyse.
+const LEVELS = [
+  ["missie", "Waar je het voor doet"],
+  ["identiteit", "Wie je bent"],
+  ["overtuigingen_waarden", "Wat je gelooft en belangrijk vindt"],
+  ["vaardigheden", "Wat je kunt"],
+  ["gedrag", "Wat je doet"],
+  ["omgeving", "Waar en met wie"],
+] as const;
+
+const DENKFOUT: Record<string, string> = {
+  "zwart-witdenken": "Alles of niets",
+  overgeneraliseren: "Altijd en nooit",
+  rampdenken: "Het ergste verwachten",
+  gedachtelezen: "Invullen wat anderen denken",
+  voorspellen: "Vooruitlopen op de afloop",
+  "moeten-denken": "Moeten van jezelf",
+  etiketteren: "Jezelf een stempel geven",
+  personaliseren: "Alles op jezelf betrekken",
+  "emotioneel redeneren": "Gevoel als bewijs zien",
+  "mentaal filter": "Alleen het negatieve zien",
+  "positieve wegredeneren": "Het goede wegpoetsen",
 };
 
-function ChangeTalk({ vt }: { vt: Analysis["verandertaal"] }) {
+type Point = { titel: string; uitleg: string; soort: "kracht" | "valkuil" | "patroon" };
+
+/** Oudere analyses hebben geen "opvallend"; maak dan iets vergelijkbaars uit de rest. */
+function pointsFor(a: Analysis): Point[] {
+  if (a.opvallend?.length) return a.opvallend;
+  const out: Point[] = [];
+  const strong = a.overtuigingen.find((o) => o.type === "versterkend");
+  if (strong) out.push({ titel: "Wat je helpt", uitleg: strong.overtuiging, soort: "kracht" });
+  for (const o of a.overtuigingen.filter((o) => o.type === "belemmerend").slice(0, 2)) {
+    out.push({ titel: "Wat je tegenhoudt", uitleg: o.overtuiging, soort: "valkuil" });
+  }
+  const d = a.denkfouten?.[0];
+  if (d) out.push({ titel: DENKFOUT[d.denkfout] ?? cap(d.denkfout), uitleg: d.uitleg, soort: "patroon" });
+  return out;
+}
+
+const pointStyle = (t: Theme) => ({
+  kracht: { mark: "+", fg: t.good, bg: t.goodSoft },
+  valkuil: { mark: "!", fg: t.warn, bg: t.warnSoft },
+  patroon: { mark: "↻", fg: t.accent, bg: t.accentSoft },
+});
+
+function SectionHeader({ n, title, sub, strong }: { n: number; title: string; sub: string; strong?: boolean }) {
   const t = useTheme();
-  const pct = Math.round(clamp(vt.verandering_pct, 0, 100));
+  return (
+    <View style={[st.section, { backgroundColor: strong ? t.accent : t.sunk }]} accessibilityRole="header">
+      <View style={[st.sectionNum, { backgroundColor: strong ? t.accentInk : t.surface }]}>
+        <Text style={{ color: strong ? t.accent : t.ink, fontWeight: "800", fontSize: 16 }}>{n}</Text>
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={[st.sectionTitle, { color: strong ? t.accentInk : t.ink }]}>{title}</Text>
+        <Text style={{ color: strong ? t.accentInk : t.muted, opacity: strong ? 0.85 : 1, fontSize: 14 }}>{sub}</Text>
+      </View>
+    </View>
+  );
+}
+
+function Readiness({ vt }: { vt: Analysis["verandertaal"] }) {
+  const t = useTheme();
   const ready = Math.round(clamp(vt.gereedheid, 1, 10));
-  const change = vt.uitspraken.filter((u) => u.richting === "verandering");
-  const keep = vt.uitspraken.filter((u) => u.richting === "behoud");
+  const pct = Math.round(clamp(vt.verandering_pct, 0, 100));
   return (
     <Card>
-      <H2>Klaar voor verandering?</H2>
-      <View style={st.readyRow}>
-        <Text style={[st.readyNum, { color: t.accent }]}>{ready}</Text>
-        <View style={{ flex: 1, gap: 2 }}>
-          <Label>Gereedheid, schaal 1 tot 10</Label>
-          <P>{vt.toelichting}</P>
-        </View>
+      <H2>Klaar om te veranderen?</H2>
+      <View style={st.dots} accessible accessibilityLabel={`${ready} op een schaal van 10`}>
+        {Array.from({ length: 10 }, (_, i) => (
+          <View key={i} style={[st.dot10, { backgroundColor: i < ready ? t.accent : t.sunk }]} />
+        ))}
+        <Text style={[st.readyNum, { color: t.accent }]}>{ready}/10</Text>
       </View>
+      <P>{vt.toelichting}</P>
       <View style={{ gap: 6 }}>
         <View style={st.ends}>
-          <Text style={{ color: t.good, fontSize: 13, fontWeight: "600" }}>Verandertaal {pct}%</Text>
-          <Text style={{ color: t.warn, fontSize: 13, fontWeight: "600" }}>Behoudtaal {100 - pct}%</Text>
+          <Text style={{ color: t.good, fontSize: 13, fontWeight: "600" }}>Wil veranderen {pct}%</Text>
+          <Text style={{ color: t.warn, fontSize: 13, fontWeight: "600" }}>Houdt vast {100 - pct}%</Text>
         </View>
         <View
           style={[st.split, { backgroundColor: t.warnSoft }]}
           accessible
-          accessibilityLabel={`${pct} procent verandertaal, ${100 - pct} procent behoudtaal`}
+          accessibilityLabel={`${pct} procent van wat je zegt gaat over veranderen`}
         >
           <View style={{ width: `${pct}%`, height: "100%", backgroundColor: t.good }} />
         </View>
       </View>
-      {change.length > 0 && (
-        <View style={{ gap: 8 }}>
-          <H3>Wat je in beweging brengt</H3>
-          {change.map((u, i) => (
-            <View key={i} style={{ gap: 4 }}>
-              <Chip tone="support">{SOORT[u.soort] ?? u.soort}</Chip>
-              <Quote>{u.citaat}</Quote>
-            </View>
-          ))}
-        </View>
-      )}
-      {keep.length > 0 && (
-        <View style={{ gap: 8 }}>
-          <H3>Wat je tegenhoudt</H3>
-          {keep.map((u, i) => (
-            <View key={i} style={{ gap: 4 }}>
-              <Chip tone="limit">{SOORT[u.soort] ?? u.soort}</Chip>
-              <Quote>{u.citaat}</Quote>
-            </View>
-          ))}
-        </View>
-      )}
-      {!!vt.vraag && (
-        <View style={[st.exercise, { backgroundColor: t.accentSoft }]}>
-          <Label>Vraag om over na te denken</Label>
-          <Text style={[st.q, { color: t.ink }]}>{vt.vraag}</Text>
-        </View>
-      )}
     </Card>
   );
 }
 
-export function AnalysisView({ a }: { a: Analysis }) {
+function Thoughts({ a }: { a: Analysis }) {
   const t = useTheme();
-  const vak = [
-    ["Visueel", a.vak.visueel, t.v],
-    ["Auditief", a.vak.auditief, t.a],
-    ["Kinesthetisch", a.vak.kinesthetisch, t.k],
-    ["Auditief-digitaal", a.vak.auditief_digitaal, t.ad],
+  const items = [
+    ...a.overtuigingen
+      .filter((o) => o.type === "belemmerend")
+      .map((o) => ({ tag: undefined as string | undefined, now: o.overtuiging, alt: o.herformulering })),
+    ...(a.denkfouten ?? []).map((d) => ({ tag: DENKFOUT[d.denkfout] ?? cap(d.denkfout), now: d.citaat, alt: d.alternatief })),
+  ].slice(0, 4);
+  if (!items.length) return null;
+  return (
+    <Card>
+      <H2>Gedachten die je tegenhouden</H2>
+      {items.map((it, i) => (
+        <View key={i} style={[st.thought, i > 0 && { borderTopColor: t.line, borderTopWidth: 1, paddingTop: 12 }]}>
+          {!!it.tag && <Chip tone="limit">{it.tag}</Chip>}
+          <View style={[st.tRow, { backgroundColor: t.warnSoft }]}>
+            <Text style={[st.tLabel, { color: t.warn }]}>NU</Text>
+            <Text style={[st.tText, { color: t.ink }]}>{it.now}</Text>
+          </View>
+          {!!it.alt && (
+            <View style={[st.tRow, { backgroundColor: t.goodSoft }]}>
+              <Text style={[st.tLabel, { color: t.good }]}>ANDERS</Text>
+              <Text style={[st.tText, { color: t.ink }]}>{it.alt}</Text>
+            </View>
+          )}
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+function Details({ a }: { a: Analysis }) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  const senses = [
+    ["Zien", a.vak.visueel, t.v],
+    ["Horen", a.vak.auditief, t.a],
+    ["Voelen", a.vak.kinesthetisch, t.k],
+    ["Denken", a.vak.auditief_digitaal, t.ad],
   ] as const;
+  return (
+    <View style={{ gap: 12 }}>
+      <Pressable
+        onPress={() => setOpen((o) => !o)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        style={({ pressed }) => [st.more, { borderColor: t.line, backgroundColor: t.surface, opacity: pressed ? 0.85 : 1 }]}
+      >
+        <Text style={{ color: t.ink, fontWeight: "600", fontSize: 15 }}>{open ? "Minder details" : "Meer details"}</Text>
+        <Text style={{ color: t.muted, fontSize: 18 }}>{open ? "−" : "+"}</Text>
+      </Pressable>
+      {open && (
+        <>
+          <Card>
+            <H2>Hoe je de wereld beleeft</H2>
+            <P muted>Welke zintuigen je het meest gebruikt als je praat.</P>
+            {senses.map(([label, n, color]) => {
+              const pct = Math.round(clamp(n, 0, 100));
+              return (
+                <View key={label} style={st.bar}>
+                  <Text style={[st.barLabel, { color: t.ink }]}>{label}</Text>
+                  <View style={[st.track, { backgroundColor: t.sunk }]}>
+                    <View style={{ width: `${pct}%`, height: "100%", borderRadius: 999, backgroundColor: color }} />
+                  </View>
+                  <Text style={[st.num, { color: t.muted }]}>{pct}%</Text>
+                </View>
+              );
+            })}
+            <P>{a.vak.toelichting}</P>
+          </Card>
+
+          <Card>
+            <H2>Hoe je denkt</H2>
+            {a.metaprogrammas.map((m, i) => (
+              <View key={i} style={{ gap: 4 }}>
+                <H3>{m.naam}</H3>
+                <View style={st.ends}>
+                  <Text style={{ color: t.muted, fontSize: 12, flex: 1 }}>{m.links}</Text>
+                  <Text style={{ color: t.muted, fontSize: 12, flex: 1, textAlign: "right" }}>{m.rechts}</Text>
+                </View>
+                <View style={[st.rail, { backgroundColor: t.sunk }]}>
+                  <View
+                    style={[st.knob, { left: `${clamp(m.positie, 0, 1) * 100}%`, backgroundColor: t.accent, borderColor: t.surface }]}
+                  />
+                </View>
+              </View>
+            ))}
+          </Card>
+
+          <Card>
+            <H2>Waar het knelpunt zit</H2>
+            {LEVELS.map(([k, label]) => {
+              const hot = a.logische_niveaus.knelpunt === k;
+              if (!hot && !a.logische_niveaus[k]) return null;
+              return (
+                <View key={k} style={[st.lvl, { backgroundColor: hot ? t.warnSoft : t.bg }]}>
+                  <Label>{hot ? `${label} · hier zit het` : label}</Label>
+                  <P>{a.logische_niveaus[k] || "–"}</P>
+                </View>
+              );
+            })}
+          </Card>
+
+          {a.metamodel.length > 0 && (
+            <Card>
+              <H2>Vragen om jezelf te stellen</H2>
+              {a.metamodel.map((m, i) => (
+                <View key={i} style={{ gap: 6 }}>
+                  <Quote>{m.citaat}</Quote>
+                  <Text style={[st.q, { color: t.accent }]}>{m.vraag}</Text>
+                </View>
+              ))}
+            </Card>
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
+function Advice({ a, sessionId }: { a: Analysis; sessionId: string }) {
+  const t = useTheme();
+  const steps = a.advies.stappen;
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [saved, setSaved] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    listPlan().then((items) => {
+      const ids = new Set(items.map((i) => i.id));
+      setSaved(new Set(steps.map((_, i) => i).filter((i) => ids.has(planId(sessionId, i)))));
+    });
+  }, [sessionId, steps]);
+
+  const toggle = (i: number) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(i)) n.delete(i);
+      else n.add(i);
+      return n;
+    });
+
+  async function save() {
+    const now = Date.now();
+    const items: PlanItem[] = [...picked].sort((x, y) => x - y).map((i) => ({
+      id: planId(sessionId, i),
+      sessionId,
+      savedAt: now,
+      titel: steps[i].titel,
+      uitleg: steps[i].uitleg,
+      oefening: steps[i].oefening,
+      wanneer: steps[i].wanneer,
+      bron: a.kernshift,
+      done: false,
+    }));
+    await addToPlan(items);
+    setSaved((s) => new Set([...s, ...picked]));
+    setPicked(new Set());
+  }
+
   const goal = a.advies.welgevormd_doel;
+  const questions = [a.verandertaal?.vraag, ...a.advies.reflectievragen].filter(Boolean) as string[];
+
+  return (
+    <View style={{ gap: 12 }}>
+      <P muted>Tik de adviezen aan waar je mee aan de slag wilt en bewaar ze in Mijn plan.</P>
+      {steps.map((s, i) => {
+        const isSaved = saved.has(i);
+        const on = picked.has(i) || isSaved;
+        return (
+          <Pressable
+            key={i}
+            onPress={() => !isSaved && toggle(i)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: on, disabled: isSaved }}
+            accessibilityHint={isSaved ? "Al bewaard in Mijn plan" : "Tik om dit advies te kiezen"}
+            style={({ pressed }) => [
+              st.step,
+              { backgroundColor: t.surface, borderColor: on ? t.accent : t.line, borderWidth: on ? 2 : 1, opacity: pressed ? 0.9 : 1 },
+            ]}
+          >
+            <View style={st.stepHead}>
+              <View style={[st.check, { borderColor: t.accent, backgroundColor: on ? t.accent : "transparent" }]}>
+                {on && <Text style={{ color: t.accentInk, fontWeight: "800" }}>✓</Text>}
+              </View>
+              <Text style={[st.stepTitle, { color: t.ink }]}>{s.titel}</Text>
+            </View>
+            {!!s.wanneer && <Chip>{`⏱ ${s.wanneer}`}</Chip>}
+            <P>{s.uitleg}</P>
+            <View style={[st.how, { backgroundColor: t.accentSoft }]}>
+              <Label>Zo doe je het</Label>
+              <P>{s.oefening}</P>
+            </View>
+            {isSaved && <Text style={{ color: t.good, fontWeight: "600", fontSize: 13 }}>Bewaard in Mijn plan</Text>}
+          </Pressable>
+        );
+      })}
+
+      {picked.size > 0 && (
+        <Button title={`Bewaar ${picked.size} ${picked.size === 1 ? "advies" : "adviezen"} in Mijn plan`} onPress={save} />
+      )}
+      {saved.size > 0 && picked.size === 0 && (
+        <Button title="Bekijk Mijn plan" variant="secondary" onPress={() => router.push("/plan")} />
+      )}
+
+      <Card lead>
+        <Label>Je doel</Label>
+        <Text style={[st.goal, { color: t.ink }]}>{goal.positief}</Text>
+        {!!goal.zintuiglijk_bewijs && (
+          <View style={{ gap: 2 }}>
+            <Label>Zo merk je dat het lukt</Label>
+            <P>{goal.zintuiglijk_bewijs}</P>
+          </View>
+        )}
+      </Card>
+
+      {questions.length > 0 && (
+        <Card>
+          <H2>Om over na te denken</H2>
+          {questions.map((q, i) => (
+            <Text key={i} style={[st.q, { color: t.ink }]}>• {q}</Text>
+          ))}
+        </Card>
+      )}
+    </View>
+  );
+}
+
+export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string }) {
+  const t = useTheme();
+  const ps = pointStyle(t);
+  const points = pointsFor(a);
 
   return (
     <View style={{ gap: 16 }}>
@@ -110,196 +347,103 @@ export function AnalysisView({ a }: { a: Analysis }) {
         </Card>
       )}
 
-      <Card lead>
-        <Label>De shift</Label>
-        <Text style={[st.kern, { color: t.ink }]}>{a.kernshift}</Text>
-        <View style={[st.state, { backgroundColor: t.surface, borderColor: t.line }]}>
+      <SectionHeader n={1} title="De analyse" sub="Wat Peter opvalt in hoe je praat" />
+
+      <Card>
+        <View style={[st.state, { backgroundColor: t.warnSoft }]}>
           <Label>Nu</Label>
           <P>{a.huidige_situatie}</P>
         </View>
-        <View style={[st.state, { backgroundColor: t.surface, borderColor: t.line }]}>
-          <Label>Gewenst</Label>
+        <Text style={[st.arrow, { color: t.muted }]} accessibilityElementsHidden>↓</Text>
+        <View style={[st.state, { backgroundColor: t.goodSoft }]}>
+          <Label>Wat je wilt</Label>
           <P>{a.gewenste_situatie}</P>
         </View>
-        <P>{a.samenvatting}</P>
-      </Card>
-
-      {a.verandertaal && <ChangeTalk vt={a.verandertaal} />}
-
-      <Card>
-        <H2>Overtuigingen</H2>
-        {a.overtuigingen.map((o, i) => (
-          <View key={i} style={[st.item, i > 0 && { borderTopColor: t.line, borderTopWidth: 1, paddingTop: 12 }]}>
-            <Chip tone={o.type === "belemmerend" ? "limit" : "support"}>
-              {o.type === "belemmerend" ? `Belemmerend · ${o.categorie}` : "Versterkend"}
-            </Chip>
-            <Quote>{o.citaat}</Quote>
-            <P>{o.overtuiging}</P>
-            {!!o.herformulering && (
-              <View style={[st.reframe, { borderLeftColor: t.good }]}>
-                <Label>Herformulering</Label>
-                <P>{o.herformulering}</P>
-              </View>
-            )}
-          </View>
-        ))}
-      </Card>
-
-      <Card>
-        <H2>Denkfouten en taalpatronen</H2>
-        <P muted>Hoe je gedachten de situatie kleuren, en waar je taal informatie weglaat, generaliseert of vervormt.</P>
-        {(a.denkfouten ?? []).map((d, i) => (
-          <View key={`d${i}`} style={[st.item, i > 0 && { borderTopColor: t.line, borderTopWidth: 1, paddingTop: 12 }]}>
-            <Chip tone="limit">{cap(d.denkfout)}</Chip>
-            <Quote>{d.citaat}</Quote>
-            <P>{d.uitleg}</P>
-            {!!d.alternatief && (
-              <View style={[st.reframe, { borderLeftColor: t.good }]}>
-                <Label>Andere gedachte</Label>
-                <P>{d.alternatief}</P>
-              </View>
-            )}
-          </View>
-        ))}
-        {a.metamodel.map((m, i) => (
-          <View
-            key={`m${i}`}
-            style={[st.item, (i > 0 || (a.denkfouten ?? []).length > 0) && { borderTopColor: t.line, borderTopWidth: 1, paddingTop: 12 }]}
-          >
-            <Chip>{m.patroon}</Chip>
-            <Quote>{m.citaat}</Quote>
-            <Text style={[st.q, { color: t.accent }]}>{m.vraag}</Text>
-          </View>
-        ))}
-      </Card>
-
-      <Card>
-        <H2>Interne voorstellingen</H2>
-        {vak.map(([label, n, color]) => {
-          const pct = Math.round(clamp(n, 0, 100));
-          return (
-            <View key={label} style={st.bar}>
-              <Text style={[st.barLabel, { color: t.ink }]}>{label}</Text>
-              <View style={[st.track, { backgroundColor: t.sunk }]}>
-                <View style={{ width: `${pct}%`, height: "100%", borderRadius: 999, backgroundColor: color }} />
-              </View>
-              <Text style={[st.num, { color: t.muted }]}>{pct}%</Text>
-            </View>
-          );
-        })}
-        <P>{a.vak.toelichting}</P>
-        {a.vak.voorbeelden.map((v, i) => <Quote key={i}>{v}</Quote>)}
-      </Card>
-
-      <Card>
-        <H2>Waarden</H2>
-        <View style={st.wrap}>
-          {a.waarden.map((w, i) => (
-            <View key={i} style={[st.val, { backgroundColor: t.accentSoft }]}>
-              <Text style={{ color: t.ink, fontWeight: "600" }}>{w.waarde}</Text>
-              <Text style={{ color: t.muted, fontSize: 13 }}>“{w.bewijs}”</Text>
-            </View>
-          ))}
+        <View style={{ gap: 4, marginTop: 4 }}>
+          <Label>De verandering in één zin</Label>
+          <Text style={[st.kern, { color: t.ink }]}>{a.kernshift}</Text>
         </View>
       </Card>
 
-      <Card>
-        <H2>Metaprogramma's</H2>
-        <P muted>Hoe je informatie filtert en waar je door gemotiveerd raakt.</P>
-        {a.metaprogrammas.map((m, i) => (
-          <View key={i} style={[st.scale, { backgroundColor: t.bg, borderColor: t.line }]}>
-            <H3>{m.naam}</H3>
-            <View style={st.ends}>
-              <Text style={{ color: t.muted, fontSize: 12 }}>{m.links}</Text>
-              <Text style={{ color: t.muted, fontSize: 12 }}>{m.rechts}</Text>
-            </View>
-            <View style={[st.rail, { backgroundColor: t.sunk }]}>
-              <View
-                style={[st.dot, { left: `${clamp(m.positie, 0, 1) * 100}%`, backgroundColor: t.accent, borderColor: t.surface }]}
-              />
-            </View>
-            <P muted>“{m.bewijs}”</P>
-          </View>
-        ))}
-      </Card>
-
-      <Card>
-        <H2>Logische niveaus</H2>
-        <P muted>Het gemarkeerde niveau is waar het knelpunt zit. Verandering daar werkt door naar de niveaus eronder.</P>
-        {LEVELS.map(([k, label]) => {
-          const hot = a.logische_niveaus.knelpunt === k;
-          return (
-            <View key={k} style={[st.lvl, { backgroundColor: hot ? t.warnSoft : t.bg }]}>
-              <Label>{hot ? `${label} · knelpunt` : label}</Label>
-              <P>{a.logische_niveaus[k] || "–"}</P>
-            </View>
-          );
-        })}
-      </Card>
-
-      <Card lead>
-        <H2>Peters advies</H2>
-        {a.advies.stappen.map((stap, i) => (
-          <View key={i} style={st.step}>
-            <View style={[st.stepNum, { backgroundColor: t.accent }]}>
-              <Text style={{ color: t.accentInk, fontWeight: "700" }}>{i + 1}</Text>
-            </View>
-            <View style={{ flex: 1, gap: 4 }}>
-              <H3>{stap.titel}</H3>
-              <P>{stap.uitleg}</P>
-              <View style={[st.exercise, { backgroundColor: t.surface }]}>
-                <Label>Oefening</Label>
-                <P>{stap.oefening}</P>
+      {points.length > 0 && (
+        <Card>
+          <H2>Wat opvalt</H2>
+          {points.map((p, i) => {
+            const s = ps[p.soort] ?? ps.patroon;
+            return (
+              <View key={i} style={st.point}>
+                <View style={[st.mark, { backgroundColor: s.bg }]}>
+                  <Text style={{ color: s.fg, fontWeight: "800", fontSize: 16 }}>{s.mark}</Text>
+                </View>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[st.pointTitle, { color: t.ink }]}>{p.titel}</Text>
+                  <P>{p.uitleg}</P>
+                </View>
               </View>
-            </View>
-          </View>
-        ))}
-      </Card>
+            );
+          })}
+        </Card>
+      )}
 
-      <Card>
-        <H2>Je doel, welgevormd</H2>
-        {(
-          [
-            ["Positief geformuleerd", goal.positief],
-            ["Zelf te beïnvloeden", goal.zelf_te_beinvloeden],
-            ["Zintuiglijk bewijs", goal.zintuiglijk_bewijs],
-            ["Context", goal.context],
-            ["Ecologie", goal.ecologie],
-          ] as const
-        ).map(([label, v]) => (
-          <View key={label} style={[st.lvl, { backgroundColor: t.bg }]}>
-            <Label>{label}</Label>
-            <P>{v}</P>
+      {a.verandertaal && <Readiness vt={a.verandertaal} />}
+
+      {a.waarden.length > 0 && (
+        <Card>
+          <H2>Wat je belangrijk vindt</H2>
+          <View style={st.wrap}>
+            {a.waarden.map((w, i) => (
+              <View key={i} style={[st.val, { backgroundColor: t.accentSoft }]}>
+                <Text style={{ color: t.ink, fontWeight: "600" }}>{cap(w.waarde)}</Text>
+              </View>
+            ))}
           </View>
-        ))}
-        <H3>Vragen om mee te nemen</H3>
-        {a.advies.reflectievragen.map((q, i) => <P key={i}>• {q}</P>)}
-      </Card>
+        </Card>
+      )}
+
+      <Thoughts a={a} />
+      <Details a={a} />
+
+      <View style={{ height: 8 }} />
+      <SectionHeader n={2} title="Het advies" sub="Wat je concreet kunt doen" strong />
+      <Advice a={a} sessionId={sessionId} />
     </View>
   );
 }
 
 const st = StyleSheet.create({
-  kern: { fontSize: 21, fontWeight: "700", lineHeight: 28 },
-  state: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 4 },
-  item: { gap: 8 },
-  reframe: { borderLeftWidth: 3, paddingLeft: 10, gap: 2 },
-  q: { fontSize: 15, fontWeight: "500", lineHeight: 22 },
+  section: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 16, padding: 14 },
+  sectionNum: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
+  sectionTitle: { fontSize: 22, fontWeight: "800" },
+  state: { borderRadius: 12, padding: 12, gap: 4 },
+  arrow: { textAlign: "center", fontSize: 20, marginVertical: -6 },
+  kern: { fontSize: 19, fontWeight: "700", lineHeight: 26 },
+  point: { flexDirection: "row", gap: 12, alignItems: "flex-start" },
+  mark: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
+  pointTitle: { fontSize: 16, fontWeight: "700" },
+  dots: { flexDirection: "row", alignItems: "center", gap: 5 },
+  dot10: { flex: 1, height: 12, borderRadius: 6 },
+  readyNum: { fontSize: 20, fontWeight: "800", marginLeft: 8, fontVariant: ["tabular-nums"] },
+  ends: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+  split: { height: 12, borderRadius: 999, overflow: "hidden", flexDirection: "row" },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  val: { borderRadius: 999, paddingVertical: 8, paddingHorizontal: 14 },
+  thought: { gap: 6 },
+  tRow: { flexDirection: "row", gap: 10, borderRadius: 10, padding: 10, alignItems: "flex-start" },
+  tLabel: { fontSize: 11, fontWeight: "800", letterSpacing: 0.6, width: 56, marginTop: 3 },
+  tText: { flex: 1, fontSize: 15, lineHeight: 21 },
+  more: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", borderWidth: 1, borderRadius: 12, padding: 14 },
   bar: { flexDirection: "row", alignItems: "center", gap: 10 },
-  barLabel: { width: 120, fontSize: 14 },
+  barLabel: { width: 64, fontSize: 14 },
   track: { flex: 1, height: 10, borderRadius: 999, overflow: "hidden" },
   num: { width: 40, textAlign: "right", fontVariant: ["tabular-nums"] },
-  wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  val: { borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, gap: 2, maxWidth: "100%" },
-  scale: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 },
-  ends: { flexDirection: "row", justifyContent: "space-between" },
   rail: { height: 6, borderRadius: 999, marginVertical: 6 },
-  dot: { position: "absolute", top: -4, width: 14, height: 14, marginLeft: -7, borderRadius: 7, borderWidth: 2 },
+  knob: { position: "absolute", top: -4, width: 14, height: 14, marginLeft: -7, borderRadius: 7, borderWidth: 2 },
   lvl: { borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12, gap: 2 },
-  step: { flexDirection: "row", gap: 12 },
-  stepNum: { width: 28, height: 28, borderRadius: 14, alignItems: "center", justifyContent: "center" },
-  readyRow: { flexDirection: "row", alignItems: "center", gap: 14 },
-  readyNum: { fontSize: 44, fontWeight: "700", fontVariant: ["tabular-nums"], minWidth: 52, textAlign: "center" },
-  split: { height: 12, borderRadius: 999, overflow: "hidden", flexDirection: "row" },
-  exercise: { borderRadius: 10, padding: 10, gap: 2, marginTop: 4 },
+  q: { fontSize: 15, fontWeight: "500", lineHeight: 22 },
+  step: { borderRadius: 16, padding: 16, gap: 8 },
+  stepHead: { flexDirection: "row", gap: 12, alignItems: "center" },
+  check: { width: 28, height: 28, borderRadius: 8, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  stepTitle: { flex: 1, fontSize: 17, fontWeight: "700", lineHeight: 23 },
+  how: { borderRadius: 10, padding: 10, gap: 2 },
+  goal: { fontSize: 18, fontWeight: "700", lineHeight: 25 },
 });
