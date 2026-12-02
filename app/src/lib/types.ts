@@ -1,9 +1,13 @@
 // Houd dit gelijk met server/src/schema.ts.
 export type Analysis = {
   samenvatting: string;
+  /** Woorden die de spraakherkenning waarschijnlijk verkeerd omzette. Ontbreekt bij oudere analyses. */
+  verkeerd_verstaan?: { gehoord: string; bedoeld: string }[];
   huidige_situatie: string;
   gewenste_situatie: string;
   kernshift: string;
+  /** Ontbreekt bij analyses van vóór december 2026. */
+  opvallend?: { titel: string; uitleg: string; soort: "kracht" | "valkuil" | "patroon" }[];
   vak: {
     visueel: number;
     auditief: number;
@@ -44,7 +48,7 @@ export type Analysis = {
     knelpunt: "omgeving" | "gedrag" | "vaardigheden" | "overtuigingen_waarden" | "identiteit" | "missie";
   };
   advies: {
-    stappen: { titel: string; uitleg: string; oefening: string }[];
+    stappen: { titel: string; uitleg: string; oefening: string; wanneer?: string }[];
     reflectievragen: string[];
     welgevormd_doel: {
       positief: string;
@@ -55,11 +59,46 @@ export type Analysis = {
     };
   };
   veiligheid: { signaal: boolean; toelichting: string };
+  /** Ontbreekt bij sessies van voor de stemanalyse, en is null als er geen opname was. */
+  stem?: {
+    samenvatting: string;
+    momenten: { citaat: string; wat: string; betekenis: string; vraag: string }[];
+    metingen?: Metingen;
+  } | null;
 };
+
+/** Gemeten door de server uit de opname. */
+export type Metingen = {
+  spreektijd_s: number;
+  woorden_per_minuut: number | null;
+  pauzes: number;
+  gem_pauze_s: number | null;
+  toonhoogte_hz: number | null;
+  toonbereik_halve_tonen: number | null;
+  volumebereik_db: number | null;
+  aarzelingen: number;
+};
+
+/** Woordtijden uit de spraakherkenning; `at` is wanneer dit stuk binnenkwam, in ms na de start van de opname. */
+export type Chunk = { at: number; segments: { s: number; e: number; t: string }[] };
 
 export type Session = {
   id: string;
   at: number;
   transcript: string;
   analysis: Analysis;
+};
+
+/** Een advies dat iemand heeft bewaard om mee aan de slag te gaan. */
+export type PlanItem = {
+  id: string;
+  sessionId: string;
+  savedAt: number;
+  titel: string;
+  uitleg: string;
+  oefening: string;
+  wanneer?: string;
+  /** De kernshift van de sessie waar het advies uit komt. */
+  bron: string;
+  done: boolean;
 };

@@ -11,7 +11,7 @@ NLPeter is een coachingshulpmiddel, geen therapie of diagnose.
 | `app/` | Mobiele app (Expo, React Native, TypeScript, Expo Router) voor iOS en Android |
 | `server/` | Kleine API (Node, Hono) die de analyse via de Claude API doet en de API-sleutel buiten de app houdt |
 
-De stroom: spraak wordt op het toestel omgezet naar tekst (`expo-speech-recognition`, op het toestel zelf waar dat kan), de tekst gaat naar `POST /analyse`, de server vraagt Claude om een analyse in een vast JSON-formaat, en de app toont die en bewaart de sessie lokaal.
+De stroom: spraak wordt op het toestel omgezet naar tekst (`expo-speech-recognition`, op het toestel zelf waar dat kan) en tegelijk als WAV opgenomen. Tekst, woordtijden en opname gaan naar `POST /analyse`. De server meet de stem (`server/src/prosody.ts`), vraagt Claude om een analyse in een vast JSON-formaat met de metingen erbij, en de app toont die en bewaart de sessie lokaal.
 
 ## Lokaal draaien
 
@@ -69,7 +69,8 @@ De server eist online een app-sleutel (`APP_TOKEN`), zodat niet iedereen die het
 ## Privacy en veiligheid
 
 - Spraak wordt waar mogelijk op het toestel omgezet (`requiresOnDeviceRecognition`). Op toestellen zonder on-device herkenning gebruikt het besturingssysteem de spraakdienst van Apple of Google.
-- Alleen tekst gaat naar de server. De server logt geen transcripten en bewaart niets. Online draait de server bij Render in Frankfurt (EU).
+- De tekst en de opname gaan naar de server. De opname wordt daar alleen in het geheugen gemeten (tempo, pauzes, aarzelingen, toonhoogte, volume) en daarna weggegooid; er komt niets op schijf. De server logt geen transcripten en bewaart niets. Online draait de server bij Render in Frankfurt (EU).
+- De app wist de opname van het toestel zodra de analyse binnen is. Bij getypte tekst of een opname groter dan 32 MB gaat alleen de tekst mee.
 - Sessies staan alleen op het toestel (AsyncStorage) en zijn te wissen in de app.
 - Bij signalen van een crisis toont de app 113 Zelfmoordpreventie (0800-0113) en 112.
 - Voor productie nog nodig: verwerkersovereenkomst met Anthropic en eventuele hostingpartij, privacyverklaring, en een duurzame rate limit in plaats van de limiet in het geheugen.
@@ -78,5 +79,5 @@ De server eist online een app-sleutel (`APP_TOKEN`), zodat niet iedereen die het
 
 ```bash
 cd app && npx tsc --noEmit && npx expo-doctor
-cd server && npm run typecheck
+cd server && npm run typecheck && npm test
 ```

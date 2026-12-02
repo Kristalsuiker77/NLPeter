@@ -1,7 +1,10 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { AnalysisSchema, type Analysis } from "./schema.js";
+
+type ClaudeAnalysis = z.infer<typeof AnalysisSchema>;
 import { SYSTEM_PROMPT } from "./prompt.js";
+import type { SpeechMeasurement } from "./prosody.js";
 
 const client = new Anthropic();
 
@@ -57,7 +60,7 @@ function extractJson(text: string): unknown {
   return JSON.parse(body.slice(start, end + 1));
 }
 
-function validate(text: string): { ok: true; data: Analysis } | { ok: false; problem: string } {
+function validate(text: string): { ok: true; data: ClaudeAnalysis } | { ok: false; problem: string } {
   let raw: unknown;
   try {
     raw = extractJson(text);
@@ -73,12 +76,23 @@ function validate(text: string): { ok: true; data: Analysis } | { ok: false; pro
   return { ok: false, problem: `Het JSON-object voldeed niet aan het schema: ${issues}` };
 }
 
-export async function analyseTranscript(transcript: string): Promise<Analysis> {
-  const messages: Turn[] = [{ role: "user", content: `<transcript>\n${transcript}\n</transcript>` }];
+/** Zet de gemeten stemcijfers bij de analyse, en haalt een stemdeel weg dat nergens op gebaseerd is. */
+function withSpeech(data: ClaudeAnalysis, speech: SpeechMeasurement | null): Analysis {
+  if (!speech || !data.stem) return { ...data, stem: null };
+  return { ...data, stem: { ...data.stem, metingen: speech.metingen } };
+}
+
+export async function analyseTranscript(transcript: string, speech: SpeechMeasurement | null = null): Promise<Analysis> {
+  const stemBlock = speech
+    ? `<stemmetingen>\n${speech.tabel}\n</stemmetingen>`
+    : "<stemmetingen>Er is geen opname meegestuurd. Zet stem op null.</stemmetingen>";
+  const messages: Turn[] = [
+    { role: "user", content: `<transcript>\n${transcript}\n</transcript>\n\n${stemBlock}` },
+  ];
 
   const first = await ask(messages);
   const firstCheck = validate(first.text);
-  if (firstCheck.ok) return firstCheck.data;
+  if (firstCheck.ok) return withSpeech(firstCheck.data, speech);
 
   // Eén herkansing, met de fout erbij.
   messages.push({ role: "assistant", content: first.response.content as Anthropic.Beta.Messages.BetaContentBlockParam[] });
@@ -88,7 +102,7 @@ export async function analyseTranscript(transcript: string): Promise<Analysis> {
   });
   const second = await ask(messages);
   const secondCheck = validate(second.text);
-  if (secondCheck.ok) return secondCheck.data;
+  if (secondCheck.ok) return withSpeech(secondCheck.data, speech);
 
   console.error("Ongeldige analyse na herkansing:", secondCheck.problem.slice(0, 300));
   throw new AnalyseError("invalid_output", "De analyse had niet het juiste formaat.");
