@@ -6,6 +6,7 @@ import { z } from "zod";
  */
 export const AnalysisSchema = z.object({
   samenvatting: z.string(),
+  verkeerd_verstaan: z.array(z.object({ gehoord: z.string(), bedoeld: z.string() })),
   huidige_situatie: z.string(),
   gewenste_situatie: z.string(),
   kernshift: z.string(),

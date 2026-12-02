@@ -1,6 +1,8 @@
 // Houd dit gelijk met server/src/schema.ts.
 export type Analysis = {
   samenvatting: string;
+  /** Woorden die de spraakherkenning waarschijnlijk verkeerd omzette. Ontbreekt bij oudere analyses. */
+  verkeerd_verstaan?: { gehoord: string; bedoeld: string }[];
   huidige_situatie: string;
   gewenste_situatie: string;
   kernshift: string;

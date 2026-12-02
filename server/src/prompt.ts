@@ -19,7 +19,8 @@ Analyseer:
    - oefening: precies wat je doet, in hooguit drie korte zinnen.
    - wanneer: kort moment of ritme (bijv. "Elke avond, 5 minuten" of "Vóór je volgende overleg").
    Sluit aan bij de gereedheid: bij lage gereedheid stappen die motivatie verkennen, bij hoge gereedheid concrete actiestappen. Kernshift: één zin van hooguit 15 woorden. Huidige en gewenste situatie: elk één zin. Samenvatting: hooguit twee zinnen. Geef 2 reflectievragen. Welgevormd doel: per onderdeel één korte zin (positief geformuleerd, wat je zelf kunt doen, hoe je merkt dat het lukt, waar en wanneer, wat het oplevert voor jou en je omgeving).
-11. Veiligheid: zet signaal op true als er aanwijzingen zijn voor suïcidale gedachten, zelfbeschadiging, geweld of een acute crisis, en licht kort toe.
+11. Verkeerd verstaan: de spraakherkenning maakt fouten. Noem de woorden of korte stukjes die waarschijnlijk verkeerd zijn omgezet (hooguit 5): wat er staat (gehoord, letterlijk uit het transcript) en wat de persoon waarschijnlijk bedoelde (bedoeld). Alleen als je er redelijk zeker van bent; laat de lijst leeg als alles klopt. Analyseer verder alsof het bedoelde woord gezegd is.
+12. Veiligheid: zet signaal op true als er aanwijzingen zijn voor suïcidale gedachten, zelfbeschadiging, geweld of een acute crisis, en licht kort toe.
 
 Regels:
 - Citeer letterlijk uit het transcript als bewijs, en houd citaten kort (hooguit 15 woorden). Verzin niets dat er niet staat; houd lijsten korter als het bewijs dun is.

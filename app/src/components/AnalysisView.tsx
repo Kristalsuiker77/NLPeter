@@ -363,7 +363,22 @@ export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string 
           <Label>De verandering in één zin</Label>
           <Text style={[st.kern, { color: t.ink }]}>{a.kernshift}</Text>
         </View>
+        {!!a.samenvatting && <P muted>{a.samenvatting}</P>}
       </Card>
+
+      {(a.verkeerd_verstaan ?? []).length > 0 && (
+        <Card>
+          <H2>Misschien verkeerd verstaan</H2>
+          <P muted>De spraakherkenning maakte hier waarschijnlijk een fout. Peter is uitgegaan van wat je bedoelde.</P>
+          {(a.verkeerd_verstaan ?? []).map((v, i) => (
+            <View key={i} style={st.heard}>
+              <Text style={[st.heardWrong, { color: t.muted }]}>{v.gehoord}</Text>
+              <Text style={{ color: t.muted }} accessibilityLabel="werd waarschijnlijk">→</Text>
+              <Text style={[st.heardRight, { color: t.ink }]}>{v.bedoeld}</Text>
+            </View>
+          ))}
+        </Card>
+      )}
 
       {points.length > 0 && (
         <Card>
@@ -446,4 +461,7 @@ const st = StyleSheet.create({
   stepTitle: { flex: 1, fontSize: 17, fontWeight: "700", lineHeight: 23 },
   how: { borderRadius: 10, padding: 10, gap: 2 },
   goal: { fontSize: 18, fontWeight: "700", lineHeight: 25 },
+  heard: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  heardWrong: { fontSize: 15, textDecorationLine: "line-through" },
+  heardRight: { fontSize: 15, fontWeight: "700" },
 });
