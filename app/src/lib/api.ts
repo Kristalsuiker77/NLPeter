@@ -32,20 +32,21 @@ export async function analyse(
   transcript: string,
   recordings: RecordingUpload[] = [],
   signal?: AbortSignal,
+  modus: "alleen" | "gesprek" = "alleen",
 ): Promise<Analysis> {
   const headers: Record<string, string> = APP_TOKEN ? { authorization: `Bearer ${APP_TOKEN}` } : {};
   let body: string | FormData;
   if (recordings.length) {
     // Met opnames: tekst, woordtijden en geluid samen. De server meet de stem en bewaart niets.
     const form = new FormData();
-    form.append("data", JSON.stringify({ transcript, recordings: recordings.map((r) => ({ chunks: r.chunks })) }));
+    form.append("data", JSON.stringify({ transcript, modus, recordings: recordings.map((r) => ({ chunks: r.chunks })) }));
     recordings.forEach((r, i) => {
       form.append(`audio${i}`, { uri: r.uri, name: `opname${i}.wav`, type: "audio/wav" } as unknown as Blob);
     });
     body = form;
   } else {
     headers["content-type"] = "application/json";
-    body = JSON.stringify({ transcript });
+    body = JSON.stringify({ transcript, modus });
   }
   let res: Response;
   try {

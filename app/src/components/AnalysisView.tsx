@@ -329,7 +329,41 @@ function Advice({ a, sessionId }: { a: Analysis; sessionId: string }) {
   );
 }
 
-export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string }) {
+/** Hoe het gesprek tussen jou en de ander liep. Alleen bij een gesprek met twee personen. */
+function ConversationCard({ g, jijPct }: { g: NonNullable<Analysis["gesprek"]>; jijPct?: number }) {
+  const t = useTheme();
+  return (
+    <Card>
+      <H2>Hoe het gesprek liep</H2>
+      {jijPct != null && (
+        <View style={{ gap: 6 }}>
+          <View style={[st.talk, { backgroundColor: t.warnSoft }]}>
+            <View style={{ width: `${jijPct}%`, backgroundColor: t.accent }} />
+          </View>
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            <Text style={{ color: t.accent, fontWeight: "700" }}>Jij {jijPct}%</Text>
+            <Text style={{ color: t.warn, fontWeight: "700" }}>De ander {100 - jijPct}%</Text>
+          </View>
+        </View>
+      )}
+      <P>{g.samenvatting}</P>
+      {g.momenten.map((m, i) => (
+        <View key={i} style={{ gap: 6 }}>
+          <Quote>{m.citaat}</Quote>
+          <P>{m.wat}</P>
+          {!!m.anders && (
+            <View style={[st.state, { backgroundColor: t.goodSoft }]}>
+              <Label>Je kunt ook</Label>
+              <P>{m.anders}</P>
+            </View>
+          )}
+        </View>
+      ))}
+    </Card>
+  );
+}
+
+export function AnalysisView({ a, sessionId, jijPct }: { a: Analysis; sessionId: string; jijPct?: number }) {
   const t = useTheme();
   const ps = pointStyle(t);
   const points = pointsFor(a);
@@ -403,6 +437,8 @@ export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string 
 
       {a.verandertaal && <Readiness vt={a.verandertaal} />}
 
+      {a.gesprek && <ConversationCard g={a.gesprek} jijPct={jijPct} />}
+
       {a.stem && <VoiceCard stem={a.stem} />}
 
       {a.waarden.length > 0 && (
@@ -429,6 +465,7 @@ export function AnalysisView({ a, sessionId }: { a: Analysis; sessionId: string 
 }
 
 const st = StyleSheet.create({
+  talk: { height: 14, borderRadius: 999, overflow: "hidden", flexDirection: "row" },
   section: { flexDirection: "row", alignItems: "center", gap: 12, borderRadius: 16, padding: 14 },
   sectionNum: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
   sectionTitle: { fontSize: 22, fontWeight: "800" },

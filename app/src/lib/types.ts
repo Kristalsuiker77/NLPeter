@@ -65,6 +65,11 @@ export type Analysis = {
     momenten: { citaat: string; wat: string; betekenis: string; vraag: string }[];
     metingen?: Metingen;
   } | null;
+  /** Alleen bij een gesprek met twee personen. */
+  gesprek?: {
+    samenvatting: string;
+    momenten: { citaat: string; wat: string; anders: string }[];
+  } | null;
 };
 
 /** Gemeten door de server uit de opname. */
@@ -87,6 +92,10 @@ export type Session = {
   at: number;
   transcript: string;
   analysis: Analysis;
+  /** Ontbreekt bij sessies waarin iemand alleen vertelde. */
+  modus?: "gesprek";
+  /** Bij een gesprek: hoeveel procent van de spreektijd van jou was. */
+  jijPct?: number;
 };
 
 /** Een advies dat iemand heeft bewaard om mee aan de slag te gaan. */

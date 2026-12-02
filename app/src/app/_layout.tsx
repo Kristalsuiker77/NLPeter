@@ -51,6 +51,7 @@ function Navigatie() {
         <Stack.Screen name="analyse/[id]" options={{ title: "Analyse" }} />
         <Stack.Screen name="sessies" options={{ title: "Eerdere sessies" }} />
         <Stack.Screen name="plan" options={{ title: "Mijn plan" }} />
+        <Stack.Screen name="gesprek" options={{ title: "Gesprek met 2" }} />
         <Stack.Screen name="kleuren" options={{ title: "Kleuren" }} />
       </Stack>
       <EersteKeer />

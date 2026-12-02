@@ -8,3 +8,6 @@ ios/
 android/
 *.log
 .DS_Store
+
+# De native code van eigen modules hoort wel in git.
+!app/modules/*/ios/

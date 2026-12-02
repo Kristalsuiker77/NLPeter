@@ -24,7 +24,7 @@ export default function AnalysisScreen() {
   }
   return (
     <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40 }}>
-      <AnalysisView a={session.analysis} sessionId={session.id} />
+      <AnalysisView a={session.analysis} sessionId={session.id} jijPct={session.jijPct} />
     </ScrollView>
   );
 }
