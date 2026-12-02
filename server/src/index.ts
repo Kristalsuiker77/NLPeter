@@ -49,7 +49,7 @@ function readChunks(raw: unknown, budget: { left: number }): Chunk[] {
   return chunks;
 }
 
-type Parsed = { transcript: string; recordings: Recording[] };
+type Parsed = { transcript: string; recordings: Recording[]; gesprek: boolean };
 
 /** Leest het verzoek: JSON met alleen tekst, of multipart met tekst, woordtijden en opnames. */
 async function readRequest(c: Context): Promise<Parsed | null> {
@@ -57,11 +57,11 @@ async function readRequest(c: Context): Promise<Parsed | null> {
   if (!type.startsWith("multipart/form-data")) {
     const body = (await c.req.json().catch(() => null)) as { transcript?: unknown } | null;
     if (!body) return null;
-    return { transcript: String(body.transcript ?? "").trim(), recordings: [] };
+    return { transcript: String(body.transcript ?? "").trim(), recordings: [], gesprek: false };
   }
   const form = await c.req.parseBody({ all: false }).catch(() => null);
   if (!form || typeof form.data !== "string") return null;
-  let data: { transcript?: unknown; recordings?: unknown };
+  let data: { transcript?: unknown; recordings?: unknown; gesprek?: unknown };
   try {
     data = JSON.parse(form.data);
   } catch {
@@ -78,7 +78,7 @@ async function readRequest(c: Context): Promise<Parsed | null> {
       chunks: readChunks((meta[i] as { chunks?: unknown } | null)?.chunks, budget),
     });
   }
-  return { transcript: String(data.transcript ?? "").trim(), recordings };
+  return { transcript: String(data.transcript ?? "").trim(), recordings, gesprek: data.gesprek === true };
 }
 
 // Eenvoudige limiet per IP, in het geheugen. Vervang door iets duurzaams voor productie.
@@ -117,7 +117,7 @@ app.post("/analyse", async (c) => {
   if (Number(c.req.header("content-length") ?? 0) > MAX_BODY_BYTES) return c.json({ error: "too_long" }, 413);
   const parsed = await readRequest(c);
   if (!parsed) return c.json({ error: "invalid_request" }, 400);
-  const { transcript, recordings } = parsed;
+  const { transcript, recordings, gesprek } = parsed;
   const words = transcript.match(/\S+/g)?.length ?? 0;
   if (words < MIN_WORDS) return c.json({ error: "too_short" }, 400);
   if (transcript.length > MAX_CHARS) return c.json({ error: "too_long" }, 400);
@@ -138,14 +138,15 @@ app.post("/analyse", async (c) => {
       let speech: SpeechMeasurement | null = null;
       if (recordings.length) {
         try {
-          speech = measureSpeech(recordings, transcript);
+          speech = measureSpeech(recordings, transcript, { gesprek });
         } catch (e) {
           console.error("Stemmeting mislukt:", e instanceof Error ? e.message : "onbekend");
         }
         recordings.length = 0;
       }
       const analysis = await analyseTranscript(transcript, speech);
-      await s.write(JSON.stringify({ analysis }));
+      // Bij een gesprek krijgt de app ook de verdeling over sprekers, zodat je die kunt nakijken.
+      await s.write(JSON.stringify({ analysis, ...(speech?.sprekers ? { sprekers: speech.sprekers } : {}) }));
     } catch (e) {
       // Log nooit het transcript zelf: het is gevoelige persoonlijke informatie.
       await s.write(JSON.stringify({ error: errorCode(e) }));
