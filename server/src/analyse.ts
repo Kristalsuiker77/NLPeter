@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AnalysisSchema, type Analysis } from "./schema.js";
 
 type ClaudeAnalysis = z.infer<typeof AnalysisSchema>;
-import { SYSTEM_PROMPT } from "./prompt.js";
+import { GESPREK_PROMPT, SYSTEM_PROMPT } from "./prompt.js";
 import type { SpeechMeasurement } from "./prosody.js";
 
 const client = new Anthropic();
@@ -77,22 +77,33 @@ function validate(text: string): { ok: true; data: ClaudeAnalysis } | { ok: fals
 }
 
 /** Zet de gemeten stemcijfers bij de analyse, en haalt een stemdeel weg dat nergens op gebaseerd is. */
-function withSpeech(data: ClaudeAnalysis, speech: SpeechMeasurement | null): Analysis {
-  if (!speech || !data.stem) return { ...data, stem: null };
-  return { ...data, stem: { ...data.stem, metingen: speech.metingen } };
+function withSpeech(data: ClaudeAnalysis, speech: SpeechMeasurement | null, gesprek: boolean): Analysis {
+  const base = { ...data, gesprek: gesprek ? data.gesprek : null };
+  if (!speech || !data.stem) return { ...base, stem: null };
+  return { ...base, stem: { ...data.stem, metingen: speech.metingen } };
 }
 
-export async function analyseTranscript(transcript: string, speech: SpeechMeasurement | null = null): Promise<Analysis> {
+export type Modus = "alleen" | "gesprek";
+
+export async function analyseTranscript(
+  transcript: string,
+  speech: SpeechMeasurement | null = null,
+  modus: Modus = "alleen",
+): Promise<Analysis> {
+  const gesprek = modus === "gesprek";
   const stemBlock = speech
     ? `<stemmetingen>\n${speech.tabel}\n</stemmetingen>`
     : "<stemmetingen>Er is geen opname meegestuurd. Zet stem op null.</stemmetingen>";
+  const modusBlock = gesprek
+    ? `<soort>\n${GESPREK_PROMPT}\n</soort>`
+    : "<soort>Eén persoon die zelf vertelt. Zet gesprek op null.</soort>";
   const messages: Turn[] = [
-    { role: "user", content: `<transcript>\n${transcript}\n</transcript>\n\n${stemBlock}` },
+    { role: "user", content: `${modusBlock}\n\n<transcript>\n${transcript}\n</transcript>\n\n${stemBlock}` },
   ];
 
   const first = await ask(messages);
   const firstCheck = validate(first.text);
-  if (firstCheck.ok) return withSpeech(firstCheck.data, speech);
+  if (firstCheck.ok) return withSpeech(firstCheck.data, speech, gesprek);
 
   // Eén herkansing, met de fout erbij.
   messages.push({ role: "assistant", content: first.response.content as Anthropic.Beta.Messages.BetaContentBlockParam[] });
@@ -102,7 +113,7 @@ export async function analyseTranscript(transcript: string, speech: SpeechMeasur
   });
   const second = await ask(messages);
   const secondCheck = validate(second.text);
-  if (secondCheck.ok) return withSpeech(secondCheck.data, speech);
+  if (secondCheck.ok) return withSpeech(secondCheck.data, speech, gesprek);
 
   console.error("Ongeldige analyse na herkansing:", secondCheck.problem.slice(0, 300));
   throw new AnalyseError("invalid_output", "De analyse had niet het juiste formaat.");

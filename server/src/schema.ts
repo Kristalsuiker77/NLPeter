@@ -119,6 +119,14 @@ export const AnalysisSchema = z.object({
       ),
     })
     .nullable(),
+  gesprek: z
+    .object({
+      samenvatting: z.string(),
+      momenten: z.array(
+        z.object({ citaat: z.string(), wat: z.string(), anders: z.string() }),
+      ),
+    })
+    .nullable(),
 });
 
 type ClaudeAnalysis = z.infer<typeof AnalysisSchema>;

@@ -29,6 +29,7 @@ export default function SessionsScreen() {
         >
           <Text style={{ color: t.muted, fontSize: 12 }}>
             {new Date(item.at).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" })}
+            {item.modus === "gesprek" ? " · Gesprek met 2" : ""}
           </Text>
           <Text style={{ color: t.ink, fontSize: 15, fontWeight: "600" }} numberOfLines={2}>
             {item.analysis.kernshift}

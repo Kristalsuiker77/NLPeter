@@ -277,6 +277,18 @@ export default function RecordScreen() {
           )}
         </Card>
 
+        <Pressable
+          onPress={() => router.push("/gesprek")}
+          accessibilityRole="button"
+          style={({ pressed }) => [st.tile, st.wide, { backgroundColor: t.surface, borderColor: t.accent, opacity: pressed ? 0.85 : 1 }]}
+        >
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[st.tileTitle, { color: t.ink }]}>Gesprek met 2</Text>
+            <Text style={{ color: t.muted, fontSize: 13 }}>Neem een gesprek met iemand op. Peter kijkt hoe jij praat en hoe het gesprek loopt.</Text>
+          </View>
+          <Text style={{ color: t.accent, fontSize: 22, fontWeight: "700" }} accessibilityElementsHidden>›</Text>
+        </Pressable>
+
         <View style={st.menu}>
           <Pressable
             onPress={() => router.push("/plan")}
@@ -320,5 +332,6 @@ const st = StyleSheet.create({
   status: { borderRadius: 10, padding: 12 },
   menu: { flexDirection: "row", gap: 12 },
   tile: { flex: 1, borderWidth: 1, borderRadius: 14, padding: 14, gap: 4, minHeight: 76 },
+  wide: { flexDirection: "row", alignItems: "center", gap: 12 },
   tileTitle: { fontSize: 16, fontWeight: "700" },
 });
